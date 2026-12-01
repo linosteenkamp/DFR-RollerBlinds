@@ -56,7 +56,7 @@ publish it again from the repo file.
 | Seeed XIAO ESP32C6 (`seeed_xiao_esp32c6`) | Controller. Only 11 GPIOs are available on the header (D0–D10). The design uses 7 GPIOs and keeps 1 in reserve (refer to [GPIO summary](#gpio-summary-srcmainc)). Thus 3 are spare. |
 | External antenna: **WiFi antenna 2.4–5.9 GHz, 3 dBi, 2 W, U.FL/IPEX connector** | Zigbee antenna. It is mandatory from firmware v2.4.1, which sets the radio to the U.FL socket. It covers 2.4 GHz, which Zigbee uses. Refer to [Fitting the U.FL antenna](#fitting-the-ufl-antenna-v241). |
 | 2HS60-1504JA05-020-03 bipolar stepper | Drive motor for the **larger** blinds: 1.8°/step (200 full steps/rev), 1.5 A/phase class, 60 mm body, 4 wires (2 coils) |
-| 17HS4401 bipolar stepper | Drive motor for the **smaller** blinds: 1.8°/step, 1.7 A/phase class, 40 mm body, 4 wires. Its torque is lower than the 2HS60 (approximately one half to two thirds). It needs a **different Vref**: refer to [Setting Vref](#setting-vref-current-limit). Its lower torque sets the `CRUISE_US` limit for the full fleet. Refer to [Motion speed tuning](#motion-speed-tuning). |
+| 17HS4401 bipolar stepper | Drive motor for the **smaller** blinds: 1.8°/step, 1.7 A/phase class, 40 mm body, 4 wires. Different windings have this name: measure the coil resistance. Its torque is lower than the 2HS60 (approximately one half to two thirds). It needs a **different Vref**: refer to [Setting Vref](#setting-vref-current-limit). Its lower torque sets the `CRUISE_US` limit for the full fleet. Refer to [Motion speed tuning](#motion-speed-tuning). |
 | BIGTREETECH TMC2209 V1.3 breakout | Stepper driver. StealthChop2 silent chopping is the factory default (it needs no wiring). 1/8 microstep through pin strapping of `MS1`/`MS2`. This is the same resolution as before, so all the step-count calculations stay the same. It needs its own logic-supply pin (`VCC_IO`). The DRV8825 did not have this pin. Refer to the pin table below. |
 | 3D-printed geartrain: housing + lid (left or right hand, mirror pairs), 12 T driver, 36/12 T compound, 60 T driven, shaft attachment ([`hardware/gearbox/`](hardware/gearbox/README.md)) | 1:15 reduction to the roller tube (module 1, 3:1 × 5:1) |
 | Bearings for the geartrain: **1 × 61804-2RS1** (20×32×7) and **3 × 628/7-2Z** (8×14×5) | The output shaft and the three gear axes. Refer to [`hardware/gearbox/`](hardware/gearbox/README.md). |
@@ -252,7 +252,7 @@ change. They apply in the same way to each unit.
 
 Start from the recommendation for one unit (LRS-50-24, 35–50 W). It
 already has a large margin for the real current of one axis. Two
-conditions cause most of that current, and the two stay small:
+conditions cause most of that current:
 
 - **Idle:** between moves, the output stage of the TMC2209 is disabled
   (`EN̅` high). Thus the idle current of each axis is small: **~25 mA at
@@ -263,8 +263,14 @@ conditions cause most of that current, and the two stay small:
   ~1.2 A/phase. But the driver chops the 24 V bus down to the voltage
   that the coil needs. Thus at our low cruise speed (~6 rev/s at the
   motor shaft), the current on the **bus side** is much lower than the
-  coil current. It is a few watts for each axis. A simple calculation of
-  24 V × 1.2 A gives a value that is too high.
+  coil current. A simple calculation of 24 V × 1.2 A gives a value that
+  is too high.
+- **Measured on 2026-12-01:** the first carrier board took **0.47 A
+  (11.3 W)** from the 24 V supply at a full-speed travel. The motor was
+  a US-17HS4401S (2.6 Ω) at Vref 1.69 V, off the gearbox. A blind load
+  increases this value. The estimate is 0.5–0.6 A for a usual lift, and
+  0.7–0.8 A near the torque limit of the motor. The loaded values are
+  not measured. Do not use a supply of less than 25 W for one unit.
 
 For **3 units**, a **Mean Well LRS-150-24** (24 V, 6.5 A, ~156 W real
 maximum) has a large margin. Use an intentionally pessimistic estimate: the
@@ -586,9 +592,25 @@ Irms = 325mV / (Rsense + 20mΩ) × 1/√2 × (Vref / 2.5V)
 | Motor | Blinds | Rated | Target (80%) | **Vref** |
 |---|---|---|---|---|
 | 2HS60-1504JA05-020-03 | larger | 1.5 A/phase | 1.2 A | **1.69 V** |
-| 17HS4401 | smaller | 1.7 A/phase | 1.36 A | **1.92 V** |
+| 17HS4401, coil of approximately 1.5 Ω | smaller | 1.7 A/phase | 1.36 A | **1.92 V** |
+| US-17HS4401S, coil of approximately 2.6 Ω | smaller | 1.5 A/phase (seller listing, not confirmed) | 1.2 A | **1.69 V** |
 
-If you set a 17HS4401 unit to 1.69 V, the current is too low (only ~71%
+**Measure the coil resistance before you set Vref for a 17HS4401 type.**
+Sellers use this name for different windings. On 2026-12-01, a motor with
+the label US-17HS4401S measured 3.0 Ω on each coil. The probes alone
+measured 0.4 Ω. Thus each coil is 2.6 Ω. The coil heat at 1.36 A RMS is
+then approximately 9.6 W. At 1.2 A RMS, it is approximately 7.5 W. The
+other 17HS4401 motors of the fleet are not measured.
+
+To measure a coil, do these steps:
+
+1. Remove the power.
+2. Disconnect the motor.
+3. Touch the two probes together and record the value.
+4. Measure each coil at the motor connector.
+5. Subtract the probe value from each coil value.
+
+If you set a 17HS4401 of 1.7 A/phase to 1.69 V, the current is too low (only ~71%
 of its rating). The motor then loses torque that it needs. This occurred
 on the bench on 2026-08-02, and it caused a stall. Compare the rating of
 your motor with its own datasheet. Do not trust the table, because there
@@ -1045,7 +1067,7 @@ fleet uses two motors. Thus some items must agree with the motor of
 **Before installation:**
 
 1. **Set Vref for the motor of this unit**, not for the last motor that
-   you worked on: **1.69 V** for the 2HS60, **1.92 V** for the 17HS4401
+   you worked on: **1.69 V** for the 2HS60 and the US-17HS4401S (2.6 Ω), **1.92 V** for the 1.5 Ω 17HS4401
    ([procedure](#setting-vref-current-limit)). Do this with the motor
    disconnected. A trimpot that is still at the value of the other motor
    is the easiest way to cause a stall that looks like a speed problem.
