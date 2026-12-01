@@ -188,8 +188,11 @@ now `bench1` in z2m, firmware `v2.4.1-78-g2c3476b`):
 - In z2m, the link quality was 105. Remote open, close, stop and 50%
   passed, with the motor off the gearbox. After a power loss at idle,
   the board joined again and stayed calibrated.
-- These items are not tested: reverse polarity, a power loss during a
-  move, the soak, and a blind load.
+- A power loss during a travel stopped the motor. After the restart, the
+  board was in Position Unknown. It refused remote moves and taps. A
+  Re-home with one mark made it calibrated again.
+- These items are not tested: reverse polarity, the soak, and a blind
+  load.
 
 ## Notes
 
