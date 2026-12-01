@@ -185,8 +185,11 @@ now `bench1` in z2m, firmware `v2.4.1-78-g2c3476b`):
 - After approximately 10 minutes of full travels, the motor was hot. The
   user could hold it for approximately 10 seconds. The TMC2209 heatsink
   was quite warm. The other parts were not hot.
-- These items are not tested: reverse polarity, the Zigbee link quality,
-  remote moves, the soak, and a blind load.
+- In z2m, the link quality was 105. Remote open, close, stop and 50%
+  passed, with the motor off the gearbox. After a power loss at idle,
+  the board joined again and stayed calibrated.
+- These items are not tested: reverse polarity, a power loss during a
+  move, the soak, and a blind load.
 
 ## Notes
 
