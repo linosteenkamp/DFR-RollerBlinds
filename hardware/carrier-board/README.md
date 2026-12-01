@@ -166,8 +166,8 @@ is less than 1 V.
    full travels for 10 minutes. Measure the 24 V current and the
    temperatures.
 
-Results of the first board (2026-12-01, the bench3 XIAO, firmware
-`v2.4.1-78-g2c3476b`):
+Results of the first board (2026-12-01, the XIAO that was bench3,
+now `bench1` in z2m, firmware `v2.4.1-78-g2c3476b`):
 
 | Condition | `24V` | `VM` | `5V` | `3V3` |
 |---|---|---|---|---|
@@ -185,8 +185,8 @@ Results of the first board (2026-12-01, the bench3 XIAO, firmware
 - After approximately 10 minutes of full travels, the motor was hot. The
   user could hold it for approximately 10 seconds. The TMC2209 heatsink
   was quite warm. The other parts were not hot.
-- These items are not tested: reverse polarity, Zigbee on this board, the
-  soak, and a blind load.
+- These items are not tested: reverse polarity, the Zigbee link quality,
+  remote moves, the soak, and a blind load.
 
 ## Notes
 
