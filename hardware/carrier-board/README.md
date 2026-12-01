@@ -133,6 +133,67 @@ Stock on 2026-11-07 (Digi-Key, unless a different supplier is given):
 - L1 is a Bourns SRP7028A-100M (Isat 6 A). It fits the footprint of the
   current layout.
 
+## Bring-up
+
+Do this procedure on one board first. Then do steps 1 and 2 on each of
+the other boards before you install a module. The directions (left, top)
+apply when the 24 V terminal is on the left.
+
+**CAUTION: Remove 24 V and USB before you install or remove a module or
+the motor. If you do not, you can destroy the driver.** Wait until `VM`
+is less than 1 V.
+
+1. **Inspection, no power.** The bands of D1 and D2 are on the left. The
+   band of D3 is down. The tab of Q1 is up. The `+` of C1 is on the left.
+   Pin 1 of U3 is at the top left. JP1 is open and J9 is empty. Measure
+   the resistance from `24V`, `VM`, `5V` and `3V3` to `GND`. No value is
+   less than 10 Ω.
+2. **24 V, no modules.** Measure the test points.
+3. **XIAO.** Read the MAC address before you flash the XIAO. Install the
+   XIAO with its USB-C at the top edge. Connect USB only, and measure.
+   Then disconnect USB, connect 24 V only, and measure.
+4. **Keypad and LED.** The J8 sequence from the bottom is GND, LED, Fn,
+   Up, Dn. The board has the RC parts and the LED resistor. Remove the
+   external parts. Hold Up and Down. `EN` goes to 0 V, and `DIR` changes.
+5. **TMC2209, no motor.** Install the module with `EN` and `VM` at the
+   bottom, near C1. Measure the resistance from `VM` to `GND`. Connect
+   24 V and set Vref. Refer to
+   [Setting Vref](../../HARDWARE.md#setting-vref-current-limit).
+6. **Motor, off the gearbox.** At the J7 plug, pins 1 and 2 are one coil,
+   and pins 3 and 4 are the other coil. Pins 2 and 3 are open. Hold Up
+   for 10 seconds. The shaft turns approximately 20 times.
+7. **Calibration and heat.** Do a bench calibration with a long span. Do
+   full travels for 10 minutes. Measure the 24 V current and the
+   temperatures.
+
+Results of the first board (2026-12-01, the XIAO that was bench3,
+now `bench1` in z2m, firmware `v2.4.1-78-g2c3476b`):
+
+| Condition | `24V` | `VM` | `5V` | `3V3` |
+|---|---|---|---|---|
+| 24 V, no modules | 23.97 V | 23.97 V | 4.97 V | 0.002 V |
+| XIAO, USB only | 0.6 V | 0.6 V | 5.16 V | 3.28 V |
+| XIAO, 24 V only | 23.97 V | 23.97 V | 4.66 V | 3.28 V |
+| XIAO and TMC2209, 24 V only | not recorded | 23.97 V | 4.66 V | 3.28 V |
+
+- The factory Vref was 1.25 V. It was set to 1.69 V for the US-17HS4401S
+  (2.6 Ω).
+- Steps 4, 5 and 6 passed. The motor turned 20 times in 10 seconds, and
+  it was smooth and quiet.
+- The current was 25 mA at idle and 0.47 A (11.3 W) at a full-speed
+  travel without load.
+- After approximately 10 minutes of full travels, the motor was hot. The
+  user could hold it for approximately 10 seconds. The TMC2209 heatsink
+  was quite warm. The other parts were not hot.
+- In z2m, the link quality was 105. Remote open, close, stop and 50%
+  passed, with the motor off the gearbox. After a power loss at idle,
+  the board joined again and stayed calibrated.
+- A power loss during a travel stopped the motor. After the restart, the
+  board was in Position Unknown. It refused remote moves and taps. A
+  Re-home with one mark made it calibrated again.
+- These items are not tested: reverse polarity, the soak, and a blind
+  load.
+
 ## Notes
 
 - **Keep the PSUs at the nominal 24 V.** The SMBJ24A TVS clamps above

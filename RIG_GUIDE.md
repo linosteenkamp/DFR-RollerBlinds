@@ -25,7 +25,9 @@ firmware sets `IHOLD` through UART (ticket #33).
 17HS4401 gearbox unit and no load, `move 24000 150` turned the output
 one revolution. `move -24000 150` turned it back to the start mark.
 
-Set Vref to 1.92 V before the first move. At 1.2 V, the gearbox unit
+Set Vref to 1.92 V before the first move, if the coil is approximately
+1.5 Ω. For a coil of approximately 2.6 Ω, refer to
+[Setting Vref](HARDWARE.md#setting-vref-current-limit). At 1.2 V, the gearbox unit
 did not turn at 150 µs, and it only vibrated at 1000 µs. A free motor
 turned correctly, so the board and the firmware were not the cause.
 Also make sure that the 24 V supply is on: without VM, the firmware
