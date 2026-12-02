@@ -191,8 +191,16 @@ now `bench1` in z2m, firmware `v2.4.1-78-g2c3476b`):
 - A power loss during a travel stopped the motor. After the restart, the
   board was in Position Unknown. It refused remote moves and taps. A
   Re-home with one mark made it calibrated again.
-- These items are not tested: reverse polarity, the soak, and a blind
-  load.
+- An 8-hour soak through z2m passed on 2026-12-01 to 2026-12-02. The
+  soak did 83 alternate travels with a 5-minute rest between them, with
+  the motor off the gearbox.
+- All 83 travels completed in approximately 43.5 s. One travel took
+  46.6 s because two position reports arrived late. There were no
+  rejoins, no lost calibration and no motion at rest.
+- The link quality was 91 to 163 during the soak. After the soak, the
+  tape flag aligned with the Closed mark. The motor and the TMC2209
+  heatsink were warm, not hot.
+- These items are not tested: reverse polarity and a blind load.
 
 ## Notes
 
