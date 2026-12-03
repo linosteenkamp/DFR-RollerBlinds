@@ -3,7 +3,7 @@
 This is the 3D-printed enclosure for the carrier board rev A
 (`hardware/carrier-board/`). The source of truth is the Fusion design
 **Carrier Board Enclosure** in the Fusion project `BlindsController2`.
-All the files in this folder were exported on 2026-12-03 from version 8
+All the files in this folder were exported on 2026-12-03 from version 9
 of that design.
 
 ![Back wall and motor wall](renders/enclosure-back-left.png)
@@ -51,7 +51,8 @@ the seller:
 
 - Cutout width: P × 3.81 + 11 + 0.2 mm (P is the number of pins).
 - Cutout height: 12.1 + 0.2 mm.
-- Flange screw holes: Ø3.25 mm, P × 3.81 + 16.45 mm between the centres.
+- Flange screw holes: Ø2.3 mm, P × 3.81 + 16.45 mm between the centres.
+  Use M2.5 screws. The screws cut their thread in the wall.
 - The line of the flange screw holes is 4.85 mm above the bottom of the
   cutout and 20 mm above the floor.
 
@@ -61,8 +62,8 @@ the seller:
 | Motor, 15EDGWC-4P | Left | Centre | J7 |
 | Keypad, 15EDGWC-5P | Right | Centre | J8 |
 
-The seller drawing gives Ø3.25 mm only in the drawing of the plug. The
-drawing of the panel cutout gives no hole diameter.
+The Ø2.3 mm holes are a design choice for M2.5 screws. The drawing of the
+panel cutout gives no hole diameter.
 
 ## Labels
 
