@@ -3,14 +3,13 @@
 This is the 3D-printed enclosure for the carrier board rev A
 (`hardware/carrier-board/`). The source of truth is the Fusion design
 **Carrier Board Enclosure** in the Fusion project `BlindsController2`.
-All the files in this folder were exported on 2026-12-03 from version 9
+All the files in this folder were exported on 2026-12-03 from version 11
 of that design.
 
 ![Back wall and motor wall](renders/enclosure-back-left.png)
 ![Front wall and keypad wall](renders/enclosure-front-right.png)
 
-The renders do not show the lid. The flat plate inside the box is the
-reference body of the board.
+The renders do not show the lid or the board.
 
 ## Files
 
@@ -18,7 +17,7 @@ reference body of the board.
 |---|---|
 | `carrier-board-enclosure.step` | The base, the lid and the reference body of the board |
 | `fusion/carrier-board-enclosure.f3d` | The Fusion archive of the design |
-| `stl/enclosure-base.stl` | The base, for printing |
+| `stl/enclosure-base.stl` | The base with the raised labels, for printing |
 | `stl/enclosure-lid.stl` | The lid, for printing |
 
 The STL files use millimetres and the coordinates of the design. The
@@ -67,19 +66,33 @@ panel cutout gives no hole diameter.
 
 ## Labels
 
-Engraved labels are on the outer face of each connector wall, below the
-flange. The text is Arial Bold, 2.2 mm high and 0.6 mm deep. Each pin has
-a vertical label. The name of the connector is below the pin labels.
+Raised labels are on the outer face of each connector wall, below the
+flange. The text is Arial Black. The pin labels are 2.6 mm high, and the
+names of the connectors are 3 mm high. The text is 0.4 mm above the face
+of the wall. Each pin has a vertical label. The name of the connector is
+below the pin labels.
+
+The strokes of the letters are approximately 0.8 mm wide, which is two
+lines of a 0.4 mm nozzle. Thus the printer can make each stroke clearly.
+The labels are a part of the base body.
 
 | Wall | Name | Pin labels, from left to right when you look at the wall |
 |---|---|---|
-| Back | 24V DC IN | +24V, GND |
+| Back | 24V DC IN | 24V, GND |
 | Left | MOTOR | A1, A2, B1, B2 |
-| Right | KEYPAD | GND, LED, Fn, Up, Dn |
+| Right | KEYPAD | GND, LED, FN, UP, DN |
 
 Connect each wire inside the enclosure to the plug position that its
 label shows. The motor labels agree with J7. The keypad labels agree with
-J8.
+J8. The positive pin of the power plug has the label "24V", not "+24V",
+because "+24V" is too long for the space below the flange.
+
+These slicer settings make the labels clearer:
+
+- Use a layer height of 0.12 mm or less for the bottom 12 mm of the
+  base. Use the variable layer height function of the slicer.
+- Use the Arachne wall generator.
+- Do not put the seam on a wall that has labels.
 
 ## Wall mounting
 
