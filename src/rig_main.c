@@ -8,6 +8,7 @@
  * to the spec docs/superpowers/specs/2026-11-21-gearbox-test-rig-design.md.
  */
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -18,6 +19,8 @@
 #include "rig_console.h"
 #include "rig_ctl.h"
 #include "rig_event.h"
+#include "rig_store.h"
+#include "tmc_uart.h"
 
 static const char *TAG = "RIG";
 
@@ -48,6 +51,9 @@ static const char *TAG = "RIG";
  * with a build flag. This check stops a build that did not get the flag. */
 _Static_assert(RAMP_MIN_CRUISE_US == 40u, "the rig env must set RAMP_MIN_CRUISE_US=40u");
 
+#define TMC_BAUD      115200
+#define TICK_US       1000000   /* the driver check, each second */
+
 #define CMD_QUEUE_LEN 8
 
 static QueueHandle_t    s_queue;    /* commands */
@@ -60,15 +66,20 @@ static const rig_ports_t PORTS = {
     .motion_stop  = motion_stop,
     .motion_steps = motion_current_steps,
     .publish      = rig_console_publish,
+    .drv_write    = tmc_uart_write,
+    .drv_read     = tmc_uart_read,
+    .drv_hold     = motion_set_hold_at_idle,
+    .save_unit    = rig_store_save_unit,
 };
 
-static const rig_config_t CFG = {
-    .start_us        = START_US,
-    .accel_steps     = ACCEL_STEPS,
-    .min_interval_us = RAMP_MIN_CRUISE_US,   /* the rig env sets 40 µs */
-    .max_interval_us = RAMP_MAX_CRUISE_US,
-    .hard_cap        = HARD_CAP,
-};
+/* The tick timer posts RIG_EVT_TICK. When the queue is full, the tick is
+ * dropped: the next tick comes one second later. */
+static void tick_cb(void *arg)
+{
+    (void)arg;
+    rig_event_t ev = { .type = RIG_EVT_TICK };
+    (void)xQueueSend(s_queue, &ev, 0);
+}
 
 static void dispatcher_task(void *pv)
 {
@@ -111,19 +122,42 @@ void app_main(void)
     xQueueAddToSet(s_queue, s_qset);        /* the two are empty here, as required */
     xQueueAddToSet(s_done_q, s_qset);
 
-    rig_init(&s_rig, &PORTS, &CFG);
+    /* NVS has the installed unit. If NVS does not open, the rig runs, but
+     * it cannot keep the unit. The rig does not erase NVS: the partition
+     * also has the data of the blind firmware. */
+    uint8_t unit = 0;
+    esp_err_t nerr = rig_store_init();
+    if (nerr == ESP_OK) unit = rig_store_load_unit();
+    else ESP_LOGE(TAG, "NVS init failed (%s)", esp_err_to_name(nerr));
+
+    const rig_config_t cfg = {
+        .start_us        = START_US,
+        .accel_steps     = ACCEL_STEPS,
+        .min_interval_us = RAMP_MIN_CRUISE_US,   /* the rig env sets 40 µs */
+        .max_interval_us = RAMP_MAX_CRUISE_US,
+        .hard_cap        = HARD_CAP,
+        .unit            = unit,
+    };
+    rig_init(&s_rig, &PORTS, &cfg);
+    ESP_ERROR_CHECK(tmc_uart_init(PIN_UART_TX, PIN_UART_RX, TMC_BAUD));
 
     motion_pins_t pins = { .gpio_step = PIN_STEP, .gpio_dir = PIN_DIR, .gpio_en = PIN_EN };
     ESP_ERROR_CHECK(motion_init(&pins, s_done_q));
-    /* Hold at idle stays off (the driver is disabled after each move).
-     * Ticket #33 sets IHOLD through UART, and then sets hold at idle. */
+    /* The driver stays disabled until the first move. rig_ctl sets hold at
+     * idle for each move, and clears it for `release` and a driver fault. */
     motion_set_hold_at_idle(false);
 
     ESP_ERROR_CHECK(rig_console_init(s_queue));
 
-    xTaskCreate(dispatcher_task, "dispatcher", 4096, NULL, 6, NULL);
+    xTaskCreate(dispatcher_task, "dispatcher", 6144, NULL, 6, NULL);
 
-    ESP_LOGI(TAG, "test rig ready. Commands: move <steps> <interval_us>, stop, status "
-                  "(interval_us %u..%u)", (unsigned)RAMP_MIN_CRUISE_US,
+    const esp_timer_create_args_t targs = { .callback = tick_cb, .name = "rig_tick" };
+    esp_timer_handle_t tick;
+    ESP_ERROR_CHECK(esp_timer_create(&targs, &tick));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(tick, TICK_US));
+
+    ESP_LOGI(TAG, "test rig ready, unit %u. Commands: move <steps> <interval_us>, stop, "
+                  "status, unit <1|2>, release, continue, mode <stealth|spread> "
+                  "(interval_us %u..%u)", (unsigned)unit, (unsigned)RAMP_MIN_CRUISE_US,
              (unsigned)RAMP_MAX_CRUISE_US);
 }

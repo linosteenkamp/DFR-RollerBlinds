@@ -2,6 +2,7 @@
 #include <string.h>
 #include "../../src/rig_cmd.c"
 #include "../../src/rig_record.c"
+#include "../../src/tmc2209.c"
 #include "../../src/rig_ctl.c"
 #include "fake_rig_ports.h"
 
@@ -17,12 +18,30 @@ static const rig_config_t CFG = {
     .min_interval_us = 40,
     .max_interval_us = 1000,
     .hard_cap        = HARD_CAP,
+    .unit            = 1,
 };
 
-static void boot(void)
+static void tick(void)
+{
+    rig_event_t e = { .type = RIG_EVT_TICK };
+    rig_handle(&R, &e);
+}
+
+/* Start with the unit from NVS, but do not give a tick. */
+static void boot_unit(uint8_t unit)
 {
     fake_reset();
-    rig_init(&R, &FAKE_PORTS, &CFG);
+    rig_config_t c = CFG;
+    c.unit = unit;
+    rig_init(&R, &FAKE_PORTS, &c);
+}
+
+/* Start with unit 1, and give the first tick: the driver is ready. */
+static void boot(void)
+{
+    boot_unit(1);
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
     F.n = 0;
 }
 
@@ -38,6 +57,33 @@ static void cmd(rig_cmd_type_t t)
 {
     rig_event_t e = { .type = RIG_EVT_CMD, .cmd = { .type = t } };
     rig_handle(&R, &e);
+}
+
+static void cmd_unit(uint8_t unit)
+{
+    rig_event_t e = { .type = RIG_EVT_CMD, .cmd = { .type = RIG_CMD_UNIT, .unit = unit } };
+    rig_handle(&R, &e);
+}
+
+static void cmd_mode(bool spread)
+{
+    rig_event_t e = { .type = RIG_EVT_CMD, .cmd = { .type = RIG_CMD_MODE, .spread = spread } };
+    rig_handle(&R, &e);
+}
+
+static void assert_reply(bool ok, const char *part)
+{
+    const frec_t *r = f_last_topic(RIG_TOPIC_REPLY);
+    TEST_ASSERT_NOT_NULL(r);
+    TEST_ASSERT_EQUAL(ok, r->rec.reply.ok);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(r->rec.reply.text, part), r->rec.reply.text);
+}
+
+/* The index of the first record of w, or -1. */
+static int f_first_index(fcall_t w)
+{
+    for (int i = 0; i < F.n; i++) if (F.rec[i].what == w) return i;
+    return -1;
 }
 
 static void bad_cmd(const char *msg)
@@ -473,15 +519,501 @@ static void test_move_that_overflows_the_position_is_rejected(void)
     assert_rejected();
 }
 
+/* ======================= the parser: the #33 commands ======================= */
+
+static void test_parse_unit(void)
+{
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("unit 1"));
+    TEST_ASSERT_EQUAL(RIG_CMD_UNIT, P.type);
+    TEST_ASSERT_EQUAL_UINT8(1, P.unit);
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("unit 2\r"));
+    TEST_ASSERT_EQUAL_UINT8(2, P.unit);
+    /* rig_ctl checks the range; the parser accepts one digit 1..9. */
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("unit 3"));
+    TEST_ASSERT_EQUAL_UINT8(3, P.unit);
+}
+
+static void test_parse_unit_wrong_arguments(void)
+{
+    const char *bad[] = { "unit", "unit 0", "unit 12", "unit x", "unit 1 2", "unit -1" };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        TEST_ASSERT_EQUAL_MESSAGE(RIG_PARSE_ERROR, parse(bad[i]), bad[i]);
+        TEST_ASSERT_EQUAL_STRING("usage: unit <1|2>", ERR);
+    }
+}
+
+static void test_parse_release_continue_mode(void)
+{
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("release"));
+    TEST_ASSERT_EQUAL(RIG_CMD_RELEASE, P.type);
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("continue"));
+    TEST_ASSERT_EQUAL(RIG_CMD_CONTINUE, P.type);
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("mode spread"));
+    TEST_ASSERT_EQUAL(RIG_CMD_MODE, P.type);
+    TEST_ASSERT_TRUE(P.spread);
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("mode stealth"));
+    TEST_ASSERT_FALSE(P.spread);
+
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("release now"));
+    TEST_ASSERT_EQUAL_STRING("usage: release", ERR);
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("continue 1"));
+    TEST_ASSERT_EQUAL_STRING("usage: continue", ERR);
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("mode"));
+    TEST_ASSERT_EQUAL_STRING("usage: mode <stealth|spread>", ERR);
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("mode Spread"));
+    TEST_ASSERT_EQUAL_STRING("usage: mode <stealth|spread>", ERR);
+}
+
+/* ======================= rig_ctl: the driver (#33) ======================= */
+
+static void test_first_tick_writes_the_registers_of_unit_1(void)
+{
+    boot_unit(1);
+    TEST_ASSERT_EQUAL(RIG_DRV_DOWN, R.drv);
+    TEST_ASSERT_EQUAL(0, f_count(F_DRV_WRITE));   /* nothing before the tick */
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
+    TEST_ASSERT_EQUAL_HEX32(0x141, f_last_write(TMC_REG_GCONF));
+    TEST_ASSERT_EQUAL_HEX32(0x00061F10, f_last_write(TMC_REG_IHOLD_IRUN));   /* IRUN 31 */
+    TEST_ASSERT_EQUAL_HEX32(20, f_last_write(TMC_REG_TPOWERDOWN));
+    TEST_ASSERT_EQUAL_HEX32(0, f_last_write(TMC_REG_TPWMTHRS));
+    TEST_ASSERT_EQUAL_HEX32(0x10010053, f_last_write(TMC_REG_CHOPCONF));    /* vsense 0 */
+    TEST_ASSERT_EQUAL_HEX32(0, F.regs[TMC_REG_GSTAT]);                     /* cleared */
+    TEST_ASSERT_NOT_NULL(f_last_event("driver_ready"));
+    TEST_ASSERT_EQUAL_UINT8(1, f_last_event("driver_ready")->rec.unit);
+    const frec_t *s = f_last_topic(RIG_TOPIC_STATUS);
+    TEST_ASSERT_NOT_NULL(s);
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, s->rec.status.driver);
+    TEST_ASSERT_EQUAL_STRING("17HS4401", s->rec.status.motor);
+    /* The driver stays disabled until the first move. */
+    TEST_ASSERT_FALSE(s->rec.status.enabled);
+}
+
+static void test_unit_2_from_nvs_writes_irun_27(void)
+{
+    boot_unit(2);
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
+    TEST_ASSERT_EQUAL_HEX32(0x00061B10, f_last_write(TMC_REG_IHOLD_IRUN));
+}
+
+static void test_no_unit_does_not_configure_and_rejects_a_move(void)
+{
+    boot_unit(0);
+    tick();
+    tick();
+    TEST_ASSERT_EQUAL(0, f_count(F_DRV_WRITE));
+    TEST_ASSERT_EQUAL(RIG_DRV_DOWN, R.drv);
+    cmd_move(1000, 150);
+    TEST_ASSERT_EQUAL(0, f_count(F_MOTION_START));
+    assert_reply(false, "unit 1 or unit 2");
+}
+
+static void test_an_unknown_unit_from_nvs_is_no_unit(void)
+{
+    boot_unit(7);
+    TEST_ASSERT_EQUAL_UINT8(0, R.unit);
+}
+
+static void test_no_reply_keeps_the_driver_down_until_it_replies(void)
+{
+    boot_unit(1);
+    F.no_reply = true;          /* no VM */
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_DOWN, R.drv);
+    TEST_ASSERT_NULL(f_last_event("driver_down"));   /* it was never ready */
+    cmd_move(1000, 150);
+    TEST_ASSERT_EQUAL(0, f_count(F_MOTION_START));
+    assert_reply(false, "not ready");
+
+    F.no_reply = false;         /* VM comes on */
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
+    cmd_move(1000, 150);
+    TEST_ASSERT_EQUAL(1, f_count(F_MOTION_START));
+}
+
+static void test_a_wrong_read_back_keeps_the_driver_down(void)
+{
+    boot_unit(1);
+    F.gconf_xor = 0x4;          /* GCONF reads back with en_spreadcycle */
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_DOWN, R.drv);
+    TEST_ASSERT_NOT_NULL(strstr(R.drv_msg, "0x00"));
+    cmd_move(1000, 150);
+    TEST_ASSERT_EQUAL(0, f_count(F_MOTION_START));
+    assert_reply(false, "reg 0x00");
+}
+
+static void test_writes_that_ifcnt_does_not_count_keep_the_driver_down(void)
+{
+    boot_unit(1);
+    F.lose_writes = true;       /* for example, a CRC error at the driver */
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_DOWN, R.drv);
+    TEST_ASSERT_NOT_NULL(strstr(R.drv_msg, "IFCNT"));
+}
+
+/* ---- the hold rules ---- */
+
+static void test_a_move_sets_hold_and_the_driver_stays_enabled(void)
+{
+    boot();
+    cmd_move(1000, 150);
+    int h = f_first_index(F_DRV_HOLD);
+    TEST_ASSERT_TRUE(h >= 0);
+    TEST_ASSERT_TRUE(F.rec[h].hold);
+    TEST_ASSERT_TRUE(h < f_first_index(F_MOTION_START));   /* set before the move */
+    done(1000, true);
+    TEST_ASSERT_TRUE(F.hold);
+    TEST_ASSERT_TRUE(R.enabled);
+    TEST_ASSERT_TRUE(f_last_topic(RIG_TOPIC_STATUS)->rec.status.enabled);
+}
+
+static void test_a_stopped_move_keeps_the_hold(void)
+{
+    boot();
+    cmd_move(24000, 150);
+    cmd(RIG_CMD_STOP);
+    done(5000, false);
+    TEST_ASSERT_TRUE(F.hold);
+    TEST_ASSERT_TRUE(R.enabled);
+}
+
+static void test_release_disables_the_driver(void)
+{
+    boot();
+    cmd_move(1000, 150);
+    done(1000, true);
+    F.n = 0;
+    cmd(RIG_CMD_RELEASE);
+    TEST_ASSERT_EQUAL(1, f_count(F_DRV_HOLD));
+    TEST_ASSERT_FALSE(F.hold);
+    TEST_ASSERT_FALSE(R.enabled);
+    assert_reply(true, "disabled");
+    TEST_ASSERT_FALSE(f_last_topic(RIG_TOPIC_STATUS)->rec.status.enabled);
+
+    /* The next move enables the driver and sets the hold again. */
+    cmd_move(-1000, 150);
+    TEST_ASSERT_TRUE(F.hold);
+    TEST_ASSERT_TRUE(R.enabled);
+}
+
+static void test_release_while_moving_is_rejected(void)
+{
+    boot();
+    cmd_move(1000, 150);
+    F.n = 0;
+    cmd(RIG_CMD_RELEASE);
+    TEST_ASSERT_EQUAL(0, f_count(F_DRV_HOLD));
+    assert_reply(false, "stop first");
+}
+
+/* ---- driver faults ---- */
+
+static void test_overtemperature_in_a_move_stops_and_disables(void)
+{
+    boot();
+    cmd_move(24000, 150);
+    F.n = 0;
+    F.regs[TMC_REG_DRV_STATUS] = TMC_DRV_OT;
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_FAULT, R.drv);
+    TEST_ASSERT_EQUAL(1, f_count(F_MOTION_STOP));
+    TEST_ASSERT_FALSE(F.hold);
+    const frec_t *e = f_last_event("driver_fault");
+    TEST_ASSERT_NOT_NULL(e);
+    TEST_ASSERT_EQUAL_HEX32(TMC_DRV_OT, e->rec.event.drv_status);
+    TEST_ASSERT_EQUAL_UINT8(QOS_EVENT, e->qos);
+
+    done(9000, false);
+    TEST_ASSERT_FALSE(R.enabled);
+    TEST_ASSERT_EQUAL(RIG_DRV_FAULT, f_last_topic(RIG_TOPIC_STATUS)->rec.status.driver);
+
+    /* No move and no new configuration until `continue`. */
+    int writes = f_count(F_DRV_WRITE);
+    tick();
+    TEST_ASSERT_EQUAL(writes, f_count(F_DRV_WRITE));
+    cmd_move(-1000, 150);
+    TEST_ASSERT_EQUAL(0, f_count(F_MOTION_START));
+    assert_reply(false, "continue");
+}
+
+static void test_a_short_while_idle_disables_the_driver(void)
+{
+    boot();
+    cmd_move(1000, 150);
+    done(1000, true);
+    F.n = 0;
+    F.regs[TMC_REG_DRV_STATUS] = TMC_DRV_S2GB;
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_FAULT, R.drv);
+    TEST_ASSERT_EQUAL(0, f_count(F_MOTION_STOP));
+    TEST_ASSERT_FALSE(F.hold);
+    TEST_ASSERT_FALSE(R.enabled);
+    TEST_ASSERT_NOT_NULL(f_last_event("driver_fault"));
+}
+
+static void test_drv_err_in_gstat_is_a_fault(void)
+{
+    boot();
+    F.regs[TMC_REG_GSTAT] = TMC_GSTAT_DRV_ERR;
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_FAULT, R.drv);
+}
+
+static void test_open_load_is_a_fault_only_in_slow_motion_after_two_reads(void)
+{
+    boot();
+    F.regs[TMC_REG_DRV_STATUS] = TMC_DRV_OLA;
+    tick();                                   /* idle */
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
+
+    cmd_move(24000, 150);                     /* fast */
+    tick();
+    tick();
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
+    done(24000, true);
+
+    cmd_move(-24000, RIG_OL_MIN_INTERVAL_US); /* slow */
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
+    F.regs[TMC_REG_DRV_STATUS] = 0;           /* one read without the flag */
+    tick();
+    F.regs[TMC_REG_DRV_STATUS] = TMC_DRV_OLB;
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
+    tick();                                   /* the second read in sequence */
+    TEST_ASSERT_EQUAL(RIG_DRV_FAULT, R.drv);
+    TEST_ASSERT_EQUAL(1, f_count(F_MOTION_STOP));
+}
+
+static void test_continue_clears_a_fault(void)
+{
+    boot();
+    F.regs[TMC_REG_DRV_STATUS] = TMC_DRV_OT;
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_FAULT, R.drv);
+    F.regs[TMC_REG_DRV_STATUS] = 0;
+    F.n = 0;
+    cmd(RIG_CMD_CONTINUE);
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
+    TEST_ASSERT_TRUE(f_count(F_DRV_WRITE) > 0);   /* written again */
+    assert_reply(true, "ready");
+    cmd_move(1000, 150);
+    TEST_ASSERT_EQUAL(1, f_count(F_MOTION_START));
+}
+
+static void test_continue_without_a_fault_does_nothing(void)
+{
+    boot();
+    cmd(RIG_CMD_CONTINUE);
+    TEST_ASSERT_EQUAL(0, f_count(F_DRV_WRITE));
+    assert_reply(true, "no fault");
+}
+
+static void test_a_driver_reset_in_a_move_stops_and_writes_again(void)
+{
+    boot();
+    cmd_move(24000, 150);
+    F.n = 0;
+    /* VM went off and on: the registers have their reset values. */
+    F.regs[TMC_REG_GCONF] = 0;
+    F.regs[TMC_REG_GSTAT] = TMC_GSTAT_RESET;
+    tick();
+    TEST_ASSERT_EQUAL(1, f_count(F_MOTION_STOP));
+    TEST_ASSERT_EQUAL_HEX32(0x141, F.regs[TMC_REG_GCONF]);
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
+}
+
+static void test_three_failed_reads_put_the_driver_down(void)
+{
+    boot();
+    cmd_move(24000, 150);
+    F.n = 0;
+    F.no_reply = true;
+    tick();
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
+    TEST_ASSERT_EQUAL(0, f_count(F_MOTION_STOP));
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_DOWN, R.drv);
+    TEST_ASSERT_EQUAL(1, f_count(F_MOTION_STOP));
+    TEST_ASSERT_NOT_NULL(f_last_event("driver_down"));
+}
+
+static void test_a_good_read_resets_the_count_of_failed_reads(void)
+{
+    boot();
+    F.no_reply = true;
+    tick();
+    tick();
+    F.no_reply = false;
+    tick();
+    F.no_reply = true;
+    tick();
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
+}
+
+/* ---- the unit change ---- */
+
+static void test_unit_change_saves_writes_irun_and_requires_home(void)
+{
+    boot();
+    R.home_required = false;     /* as after a home step (ticket #35) */
+    F.n = 0;
+    cmd_unit(2);
+    const frec_t *sv = f_last(F_SAVE_UNIT);
+    TEST_ASSERT_NOT_NULL(sv);
+    TEST_ASSERT_EQUAL_UINT8(2, sv->unit);
+    TEST_ASSERT_EQUAL_HEX32(0x00061B10, f_last_write(TMC_REG_IHOLD_IRUN));
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
+    TEST_ASSERT_TRUE(R.home_required);
+    assert_reply(true, "42HS60");
+    const frec_t *s = f_last_topic(RIG_TOPIC_STATUS);
+    TEST_ASSERT_EQUAL_UINT8(2, s->rec.unit);
+    TEST_ASSERT_EQUAL_STRING("42HS60", s->rec.status.motor);
+    TEST_ASSERT_TRUE(s->rec.status.home_required);
+}
+
+static void test_unit_change_while_moving_is_rejected(void)
+{
+    boot();
+    cmd_move(1000, 150);
+    F.n = 0;
+    cmd_unit(2);
+    TEST_ASSERT_EQUAL(0, f_count(F_SAVE_UNIT));
+    TEST_ASSERT_EQUAL_UINT8(1, R.unit);
+    assert_reply(false, "stop first");
+}
+
+static void test_unit_out_of_range_is_rejected(void)
+{
+    boot();
+    cmd_unit(3);
+    TEST_ASSERT_EQUAL(0, f_count(F_SAVE_UNIT));
+    TEST_ASSERT_EQUAL_UINT8(1, R.unit);
+    assert_reply(false, "1 or 2");
+}
+
+static void test_unit_save_failure_keeps_the_unit(void)
+{
+    boot();
+    F.save_err = 0x1105;         /* an NVS error */
+    cmd_unit(2);
+    TEST_ASSERT_EQUAL_UINT8(1, R.unit);
+    TEST_ASSERT_EQUAL(0, f_count(F_DRV_WRITE));
+    assert_reply(false, "NVS");
+}
+
+static void test_first_unit_on_a_new_board_configures_the_driver(void)
+{
+    boot_unit(0);
+    cmd_unit(1);
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
+    TEST_ASSERT_EQUAL_HEX32(0x00061F10, f_last_write(TMC_REG_IHOLD_IRUN));
+}
+
+static void test_unit_change_during_a_fault_keeps_the_fault(void)
+{
+    boot();
+    F.regs[TMC_REG_DRV_STATUS] = TMC_DRV_OT;
+    tick();
+    F.n = 0;
+    cmd_unit(2);
+    TEST_ASSERT_EQUAL_UINT8(2, R.unit);
+    TEST_ASSERT_EQUAL(RIG_DRV_FAULT, R.drv);
+    TEST_ASSERT_EQUAL(0, f_count(F_DRV_WRITE));
+}
+
+/* ---- mode and status ---- */
+
+static void test_mode_spread_writes_gconf(void)
+{
+    boot();
+    cmd_mode(true);
+    TEST_ASSERT_EQUAL_HEX32(0x145, F.regs[TMC_REG_GCONF]);
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
+    assert_reply(true, "SpreadCycle");
+    TEST_ASSERT_TRUE(f_last_topic(RIG_TOPIC_STATUS)->rec.status.spread);
+    cmd_mode(false);
+    TEST_ASSERT_EQUAL_HEX32(0x141, F.regs[TMC_REG_GCONF]);
+}
+
+static void test_mode_while_moving_is_rejected(void)
+{
+    boot();
+    cmd_move(1000, 150);
+    F.n = 0;
+    cmd_mode(true);
+    TEST_ASSERT_EQUAL(0, f_count(F_DRV_WRITE));
+    assert_reply(false, "stop first");
+}
+
+static void test_status_shows_drv_status_and_sg_result(void)
+{
+    boot();
+    F.regs[TMC_REG_DRV_STATUS] = 0x80000000u;   /* stst */
+    F.regs[TMC_REG_SG_RESULT]  = 123;
+    cmd(RIG_CMD_STATUS);
+    const frec_t *s = f_last_topic(RIG_TOPIC_STATUS);
+    TEST_ASSERT_EQUAL_HEX32(0x80000000u, s->rec.status.drv_status);
+    TEST_ASSERT_EQUAL_UINT32(123, s->rec.status.sg_result);
+    TEST_ASSERT_EQUAL_UINT8(1, s->rec.unit);
+}
+
+static void test_boot_requires_a_home_step(void)
+{
+    boot();
+    TEST_ASSERT_TRUE(R.home_required);
+}
+
+static void test_a_move_record_has_the_unit(void)
+{
+    boot_unit(2);
+    tick();
+    cmd_move(1000, 150);
+    done(1000, true);
+    TEST_ASSERT_EQUAL_UINT8(2, f_last_topic(RIG_TOPIC_MOVE)->rec.unit);
+}
+
 /* ======================= rig_record ======================= */
 
-static char J[256];
+static char J[512];
 
 static void test_record_topics(void)
 {
-    TEST_ASSERT_EQUAL_STRING("rig/move",   rig_record_topic(RIG_TOPIC_MOVE));
-    TEST_ASSERT_EQUAL_STRING("rig/status", rig_record_topic(RIG_TOPIC_STATUS));
-    TEST_ASSERT_EQUAL_STRING("rig/reply",  rig_record_topic(RIG_TOPIC_REPLY));
+    rig_record_t r = { .unit = 2 };
+    r.topic = RIG_TOPIC_MOVE;
+    TEST_ASSERT_EQUAL_INT(10, rig_record_topic(&r, J, sizeof J));
+    TEST_ASSERT_EQUAL_STRING("rig/2/move", J);
+    r.topic = RIG_TOPIC_EVENT;
+    rig_record_topic(&r, J, sizeof J);
+    TEST_ASSERT_EQUAL_STRING("rig/2/event", J);
+    r.topic = RIG_TOPIC_STATUS;
+    rig_record_topic(&r, J, sizeof J);
+    TEST_ASSERT_EQUAL_STRING("rig/status", J);
+    r.topic = RIG_TOPIC_REPLY;
+    rig_record_topic(&r, J, sizeof J);
+    TEST_ASSERT_EQUAL_STRING("rig/reply", J);
+    char small[5];
+    r.topic = RIG_TOPIC_MOVE;
+    TEST_ASSERT_EQUAL_INT(-1, rig_record_topic(&r, small, sizeof small));
+    TEST_ASSERT_EQUAL_CHAR('\0', small[0]);
+}
+
+static void test_record_event_json(void)
+{
+    rig_record_t r = { .topic = RIG_TOPIC_EVENT, .unit = 1,
+                       .event = { .name = "driver_fault", .drv_status = 0x2,
+                                  .text = "overtemperature (ot)" } };
+    TEST_ASSERT_TRUE(rig_record_json(&r, J, sizeof J) > 0);
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"event\":\"driver_fault\",\"drv_status\":\"0x00000002\","
+        "\"text\":\"overtemperature (ot)\"}", J);
 }
 
 static void test_record_move_json(void)
@@ -496,10 +1028,17 @@ static void test_record_move_json(void)
 
 static void test_record_status_json(void)
 {
-    rig_record_t r = { .topic = RIG_TOPIC_STATUS,
-                       .status = { .state = RIG_STATE_MOVING, .position = 6123 } };
+    rig_record_t r = { .topic = RIG_TOPIC_STATUS, .unit = 1,
+                       .status = { .state = RIG_STATE_MOVING, .position = 6123,
+                                   .motor = "17HS4401", .driver = RIG_DRV_READY,
+                                   .enabled = true, .spread = false,
+                                   .home_required = true,
+                                   .drv_status = 0x80000000u, .sg_result = 42 } };
     TEST_ASSERT_TRUE(rig_record_json(&r, J, sizeof J) > 0);
-    TEST_ASSERT_EQUAL_STRING("{\"state\":\"moving\",\"position\":6123}", J);
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"state\":\"moving\",\"position\":6123,\"unit\":1,\"motor\":\"17HS4401\","
+        "\"driver\":\"ready\",\"enabled\":true,\"mode\":\"stealth\","
+        "\"home_required\":true,\"drv_status\":\"0x80000000\",\"sg_result\":42}", J);
 }
 
 static void test_record_reply_json_escapes_the_text(void)
@@ -561,7 +1100,44 @@ int main(void)
     RUN_TEST(test_motion_done_when_idle_is_ignored);
     RUN_TEST(test_move_that_overflows_the_position_is_rejected);
 
+    RUN_TEST(test_parse_unit);
+    RUN_TEST(test_parse_unit_wrong_arguments);
+    RUN_TEST(test_parse_release_continue_mode);
+
+    RUN_TEST(test_first_tick_writes_the_registers_of_unit_1);
+    RUN_TEST(test_unit_2_from_nvs_writes_irun_27);
+    RUN_TEST(test_no_unit_does_not_configure_and_rejects_a_move);
+    RUN_TEST(test_an_unknown_unit_from_nvs_is_no_unit);
+    RUN_TEST(test_no_reply_keeps_the_driver_down_until_it_replies);
+    RUN_TEST(test_a_wrong_read_back_keeps_the_driver_down);
+    RUN_TEST(test_writes_that_ifcnt_does_not_count_keep_the_driver_down);
+    RUN_TEST(test_a_move_sets_hold_and_the_driver_stays_enabled);
+    RUN_TEST(test_a_stopped_move_keeps_the_hold);
+    RUN_TEST(test_release_disables_the_driver);
+    RUN_TEST(test_release_while_moving_is_rejected);
+    RUN_TEST(test_overtemperature_in_a_move_stops_and_disables);
+    RUN_TEST(test_a_short_while_idle_disables_the_driver);
+    RUN_TEST(test_drv_err_in_gstat_is_a_fault);
+    RUN_TEST(test_open_load_is_a_fault_only_in_slow_motion_after_two_reads);
+    RUN_TEST(test_continue_clears_a_fault);
+    RUN_TEST(test_continue_without_a_fault_does_nothing);
+    RUN_TEST(test_a_driver_reset_in_a_move_stops_and_writes_again);
+    RUN_TEST(test_three_failed_reads_put_the_driver_down);
+    RUN_TEST(test_a_good_read_resets_the_count_of_failed_reads);
+    RUN_TEST(test_unit_change_saves_writes_irun_and_requires_home);
+    RUN_TEST(test_unit_change_while_moving_is_rejected);
+    RUN_TEST(test_unit_out_of_range_is_rejected);
+    RUN_TEST(test_unit_save_failure_keeps_the_unit);
+    RUN_TEST(test_first_unit_on_a_new_board_configures_the_driver);
+    RUN_TEST(test_unit_change_during_a_fault_keeps_the_fault);
+    RUN_TEST(test_mode_spread_writes_gconf);
+    RUN_TEST(test_mode_while_moving_is_rejected);
+    RUN_TEST(test_status_shows_drv_status_and_sg_result);
+    RUN_TEST(test_boot_requires_a_home_step);
+    RUN_TEST(test_a_move_record_has_the_unit);
+
     RUN_TEST(test_record_topics);
+    RUN_TEST(test_record_event_json);
     RUN_TEST(test_record_move_json);
     RUN_TEST(test_record_status_json);
     RUN_TEST(test_record_reply_json_escapes_the_text);

@@ -52,7 +52,7 @@ pio run -e seeed_xiao_esp32c6_zigbee_test -t upload -t monitor
 # Gearbox test rig (FW_APP=rig; no Zigbee, no keypad; refer to RIG_GUIDE.md)
 pio run -e seeed_xiao_esp32c6_rig -t upload -t monitor
 
-# Host tests (position / ramp / keypad_logic / key_filter / trace_ring / ctl / rig_ctl — pure C, Unity)
+# Host tests (position / ramp / keypad_logic / key_filter / trace_ring / ctl / rig_ctl / tmc2209 — pure C, Unity)
 pio test -e native
 
 # Clean / erase flash (before re-provisioning in development)
@@ -71,7 +71,7 @@ pio run --target erase
 | `ctl` | `src/ctl.c` | Pure: all dispatcher decisions (gesture matrix, calibration procedure, preemption, persistence policy), behind `ctl_ports_t` | `test/test_ctl/` |
 | `keypad_logic` | `src/keypad_logic.c` | Pure: press/release + time → Tap / Hold / Fn-long / three-key reset. It classifies each key independently. There are no cross-key latches. | `test/test_keypad/`, `test/test_press_classification/` |
 | `blind_store` | `src/blind_store.c` | NVS persistence (namespace `blind`) | — |
-| `motion` | `src/motion.c` | GPTimer ISR step generation, DIR/EN, the step counter. It posts its own `motion_done_t` item to a queue with one slot. The blind dispatcher converts that item to `APP_EVT_MOTION_DONE`. The driver is disabled after each move, unless hold at idle is set (the test rig will set it after ticket #33). | — |
+| `motion` | `src/motion.c` | GPTimer ISR step generation, DIR/EN, the step counter. It posts its own `motion_done_t` item to a queue with one slot. The blind dispatcher converts that item to `APP_EVT_MOTION_DONE`. The driver is disabled after each move, unless hold at idle is set (the test rig sets it for each move). | — |
 | `rf_switch` | `src/rf_switch.c` | Enables the XIAO RF switch and selects the antenna, before the radio starts | — |
 | `status_led` | `src/status_led.c` | LED pattern player (one external LED) | — |
 | `covering` | `src/covering.c` | Window Covering cluster build and reports, and the action handler that sends to the queue | — |
@@ -93,6 +93,9 @@ The test rig firmware (`FW_APP=rig`) has these modules. Refer to
 | `rig_ctl` | `src/rig_ctl.c` | Pure: all the rig decisions, behind `rig_ports_t`. Only the dispatcher calls `rig_handle()`. | `test/test_rig_ctl/` |
 | `rig_cmd` | `src/rig_cmd.c` | Pure: the command parser (text → `rig_cmd_t`). It checks only the syntax. It also assembles the console lines (Backspace and DEL remove a byte). | `test/test_rig_ctl/` |
 | `rig_record` | `src/rig_record.c` | Pure: the topic and the JSON text of a published record | `test/test_rig_ctl/` |
+| `tmc2209` | `src/tmc2209.c` | Pure: the TMC2209 UART datagrams, the CRC and the register values | `test/test_tmc2209/` |
+| `tmc_uart` | `src/tmc_uart.c` | The single-wire UART to the TMC2209 (D10 TX through 1 kΩ, D0 RX). It checks the echo. | — |
+| `rig_store` | `src/rig_store.c` | NVS of the rig (namespace `rig`): the installed unit | — |
 | `rig_console` | `src/rig_console.c` | The serial console: it reads the command lines, and it is the publish port (it does not block) | — |
 | `rig_main` | `src/rig_main.c` | Wiring: the GPIO map, the constants, the ports table, the queues, the dispatcher loop | — |
 | `rig_event` | `include/rig_event.h` | The queue item of the rig | — |

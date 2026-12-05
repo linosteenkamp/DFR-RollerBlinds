@@ -9,12 +9,16 @@
 #include <stdint.h>
 
 /* The length of a message text, with the NUL at the end. */
-#define RIG_MSG_LEN 64
+#define RIG_MSG_LEN 96
 
 typedef enum {
     RIG_CMD_MOVE,     /* move <steps> <interval_us> */
     RIG_CMD_STOP,     /* stop */
     RIG_CMD_STATUS,   /* status */
+    RIG_CMD_UNIT,     /* unit <1|2> */
+    RIG_CMD_RELEASE,  /* release: disable the driver */
+    RIG_CMD_CONTINUE, /* continue: clear a driver fault */
+    RIG_CMD_MODE,     /* mode <stealth|spread> */
 } rig_cmd_type_t;
 
 /* A command that the parser accepted. The parser checks only the syntax.
@@ -23,12 +27,15 @@ typedef struct {
     rig_cmd_type_t type;
     int32_t  steps;        /* MOVE: signed relative distance in microsteps */
     uint32_t interval_us;  /* MOVE: the step interval at cruise */
+    uint8_t  unit;         /* UNIT: the number that the operator typed (1..9) */
+    bool     spread;       /* MODE: true = SpreadCycle, false = StealthChop2 */
 } rig_cmd_t;
 
 typedef enum {
     RIG_EVT_CMD,          /* .cmd: a command that the parser accepted */
     RIG_EVT_BAD_CMD,      /* .error: the parser rejected a command */
     RIG_EVT_MOTION_DONE,  /* .done: motion stopped */
+    RIG_EVT_TICK,         /* each second: examine the driver */
 } rig_event_type_t;
 
 typedef struct {

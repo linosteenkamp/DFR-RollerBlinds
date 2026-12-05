@@ -17,7 +17,7 @@
 
 static const char *TAG = "RIG_CON";
 
-#define OUT_LINE_LEN 448   /* a reply text can become 6 times longer in JSON */
+#define OUT_LINE_LEN 640   /* a reply text can become 6 times longer in JSON */
 #define OUT_DEPTH    16
 
 static QueueHandle_t s_cmd_q;
@@ -77,8 +77,9 @@ bool rig_console_publish(const rig_record_t *rec, uint8_t qos, bool retain)
     (void)retain;
     /* One buffer: "<topic> ", then the JSON, then LF. */
     char line[OUT_LINE_LEN];
-    int t = snprintf(line, sizeof line, "%s ", rig_record_topic(rec->topic));
-    if (t < 0 || (size_t)t >= sizeof line) return false;
+    int t = rig_record_topic(rec, line, sizeof line - 1);
+    if (t < 0) return false;
+    line[t++] = ' ';
     int j = rig_record_json(rec, line + t, sizeof line - (size_t)t - 1);
     if (j < 0) return false;
     line[t + j]     = '\n';

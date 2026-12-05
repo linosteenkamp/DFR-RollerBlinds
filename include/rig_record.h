@@ -16,16 +16,27 @@ typedef enum {
     RIG_STATE_MOVING,
 } rig_state_t;
 
-/* One topic for each record type. The unit goes into the topic when the
- * firmware knows the unit (ticket #33). */
+/* The state of the TMC2209, as rig_ctl knows it. */
 typedef enum {
-    RIG_TOPIC_MOVE,    /* rig/move: the end of each move */
+    RIG_DRV_DOWN,    /* not configured: no unit, no reply, or a reset */
+    RIG_DRV_READY,   /* the registers were written and read back */
+    RIG_DRV_FAULT,   /* a driver fault disabled the driver; `continue` clears it */
+} rig_drv_t;
+
+/* One topic for each record type. The topics of a unit have the unit
+ * number in them, for example rig/1/move. */
+typedef enum {
+    RIG_TOPIC_MOVE,    /* rig/<unit>/move: the end of each move */
+    RIG_TOPIC_EVENT,   /* rig/<unit>/event: each fault or restart */
     RIG_TOPIC_STATUS,  /* rig/status: each change of state, and `status` */
     RIG_TOPIC_REPLY,   /* rig/reply: the answer to a command */
 } rig_topic_t;
 
+#define RIG_NAME_LEN 24
+
 typedef struct {
     rig_topic_t topic;
+    uint8_t     unit;              /* for the topics of a unit; 0 = no unit */
     union {
         struct {
             int32_t  from;         /* the absolute start position */
@@ -37,7 +48,19 @@ typedef struct {
         struct {
             rig_state_t state;
             int32_t     position;  /* the absolute position, in microsteps */
+            char        motor[RIG_NAME_LEN];  /* the motor of the unit, "" = no unit */
+            rig_drv_t   driver;
+            bool        enabled;        /* the driver is enabled (it holds at idle) */
+            bool        spread;         /* SpreadCycle; false = StealthChop2 */
+            bool        home_required;  /* a home step is necessary before a test */
+            uint32_t    drv_status;     /* the last DRV_STATUS that was read */
+            uint32_t    sg_result;      /* the last SG_RESULT that was read */
         } status;
+        struct {
+            char     name[RIG_NAME_LEN];   /* for example "driver_fault" */
+            uint32_t drv_status;
+            char     text[RIG_MSG_LEN];
+        } event;
         struct {
             bool ok;               /* false = the command was rejected */
             char text[RIG_MSG_LEN];
@@ -45,8 +68,12 @@ typedef struct {
     };
 } rig_record_t;
 
-/* The topic text, for example "rig/status". */
-const char *rig_record_topic(rig_topic_t topic);
+/* Write the topic, for example "rig/1/move" or "rig/status", into buf
+ * (NUL-terminated). Returns the length, or -1 when buf is too small. */
+int rig_record_topic(const rig_record_t *rec, char *buf, size_t len);
+
+/* The driver state text, for example "ready". */
+const char *rig_drv_name(rig_drv_t drv);
 
 /* The state text, for example "idle". */
 const char *rig_state_name(rig_state_t state);

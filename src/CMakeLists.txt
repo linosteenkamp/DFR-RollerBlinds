@@ -34,8 +34,11 @@ elseif(FW_APP STREQUAL "rig")
         "rig_cmd.c"
         "rig_record.c"
         "rig_console.c"
+        "rig_store.c"
+        "tmc2209.c"
+        "tmc_uart.c"
     )
-    set(APP_REQUIRES esp_driver_usb_serial_jtag vfs)
+    set(APP_REQUIRES esp_driver_usb_serial_jtag esp_driver_uart vfs)
 else()
     message(FATAL_ERROR "Unknown FW_APP '${FW_APP}' (expected: blind, rig)")
 endif()

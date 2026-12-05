@@ -7,9 +7,11 @@
 
 #include <string.h>
 #include "rig_ctl.h"
+#include "tmc2209.h"
 
 typedef enum {
-    F_MOTION_START, F_MOTION_STOP, F_PUBLISH,
+    F_MOTION_START, F_MOTION_STOP, F_PUBLISH, F_DRV_WRITE, F_DRV_HOLD,
+    F_SAVE_UNIT,
     F__COUNT
 } fcall_t;
 
@@ -21,6 +23,10 @@ typedef struct {
     rig_record_t rec;            /* F_PUBLISH */
     uint8_t      qos;            /* F_PUBLISH */
     bool         retain;         /* F_PUBLISH */
+    uint8_t      reg;            /* F_DRV_WRITE */
+    uint32_t     value;          /* F_DRV_WRITE */
+    bool         hold;           /* F_DRV_HOLD */
+    uint8_t      unit;           /* F_SAVE_UNIT */
 } frec_t;
 
 static struct {
@@ -29,6 +35,14 @@ static struct {
     int32_t   steps;          /* what motion_steps() returns */
     rig_err_t start_err;      /* what motion_start() returns */
     bool      publish_ok;     /* what publish() returns */
+    /* A model of the TMC2209 registers. A write sets the register and
+     * increases IFCNT. A write of GSTAT clears the bits that are 1. */
+    uint32_t  regs[128];
+    bool      no_reply;       /* each read fails (no VM) */
+    bool      lose_writes;    /* the writes have no effect (no IFCNT count) */
+    uint32_t  gconf_xor;      /* changes the GCONF value that a read returns */
+    rig_err_t save_err;       /* what save_unit() returns */
+    bool      hold;           /* the last drv_hold() value */
 } F;
 
 static inline frec_t *f_add(fcall_t w)
@@ -98,17 +112,75 @@ static bool p_publish(const rig_record_t *rec, uint8_t qos, bool retain)
     return F.publish_ok;
 }
 
+static rig_err_t p_drv_write(uint8_t reg, uint32_t value)
+{
+    frec_t *r = f_add(F_DRV_WRITE);
+    r->reg = reg;
+    r->value = value;
+    if (F.no_reply) return 0x108;   /* ESP_ERR_INVALID_RESPONSE: no echo */
+    if (F.lose_writes) return RIG_OK;
+    if (reg == TMC_REG_GSTAT) F.regs[reg] &= ~value;
+    else                      F.regs[reg & 0x7F] = value;
+    F.regs[TMC_REG_IFCNT] = (F.regs[TMC_REG_IFCNT] + 1) & 0xFF;
+    return RIG_OK;
+}
+
+static rig_err_t p_drv_read(uint8_t reg, uint32_t *value)
+{
+    if (F.no_reply) return 0x107;   /* ESP_ERR_TIMEOUT */
+    *value = F.regs[reg & 0x7F];
+    if (reg == TMC_REG_GCONF) *value ^= F.gconf_xor;
+    return RIG_OK;
+}
+
+static void p_drv_hold(bool hold)
+{
+    f_add(F_DRV_HOLD)->hold = hold;
+    F.hold = hold;
+}
+
+static rig_err_t p_save_unit(uint8_t unit)
+{
+    f_add(F_SAVE_UNIT)->unit = unit;
+    return F.save_err;
+}
+
 static const rig_ports_t FAKE_PORTS = {
     .motion_start = p_motion_start,
     .motion_stop  = p_motion_stop,
     .motion_steps = p_motion_steps,
     .publish      = p_publish,
+    .drv_write    = p_drv_write,
+    .drv_read     = p_drv_read,
+    .drv_hold     = p_drv_hold,
+    .save_unit    = p_save_unit,
 };
+
+/* The last value written to a register, or 0xDEADBEEF. */
+static inline uint32_t f_last_write(uint8_t reg)
+{
+    for (int i = F.n - 1; i >= 0; i--) {
+        if (F.rec[i].what == F_DRV_WRITE && F.rec[i].reg == reg) return F.rec[i].value;
+    }
+    return 0xDEADBEEFu;
+}
+
+/* The last event with this name, or NULL. */
+static inline const frec_t *f_last_event(const char *name)
+{
+    for (int i = F.n - 1; i >= 0; i--) {
+        if (F.rec[i].what == F_PUBLISH && F.rec[i].rec.topic == RIG_TOPIC_EVENT &&
+            strcmp(F.rec[i].rec.event.name, name) == 0) return &F.rec[i];
+    }
+    return NULL;
+}
 
 static inline void fake_reset(void)
 {
     memset(&F, 0, sizeof F);
     F.publish_ok = true;
+    F.regs[TMC_REG_CHOPCONF] = 0x10010053u | TMC_CHOPCONF_VSENSE;   /* a module value */
+    F.regs[TMC_REG_GSTAT] = TMC_GSTAT_RESET;   /* as after a power-on */
 }
 
 #endif /* FAKE_RIG_PORTS_H */

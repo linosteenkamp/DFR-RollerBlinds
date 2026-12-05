@@ -7,14 +7,30 @@
 
 #include <stdio.h>
 
-const char *rig_record_topic(rig_topic_t topic)
+int rig_record_topic(const rig_record_t *rec, char *buf, size_t len)
 {
-    switch (topic) {
-    case RIG_TOPIC_MOVE:   return "rig/move";
-    case RIG_TOPIC_STATUS: return "rig/status";
-    case RIG_TOPIC_REPLY:  return "rig/reply";
+    int n = -1;
+    switch (rec->topic) {
+    case RIG_TOPIC_MOVE:   n = snprintf(buf, len, "rig/%u/move", (unsigned)rec->unit);  break;
+    case RIG_TOPIC_EVENT:  n = snprintf(buf, len, "rig/%u/event", (unsigned)rec->unit); break;
+    case RIG_TOPIC_STATUS: n = snprintf(buf, len, "rig/status"); break;
+    case RIG_TOPIC_REPLY:  n = snprintf(buf, len, "rig/reply");  break;
     }
-    return "rig/unknown";
+    if (n < 0 || (size_t)n >= len) {
+        if (len > 0) buf[0] = '\0';
+        return -1;
+    }
+    return n;
+}
+
+const char *rig_drv_name(rig_drv_t drv)
+{
+    switch (drv) {
+    case RIG_DRV_DOWN:  return "down";
+    case RIG_DRV_READY: return "ready";
+    case RIG_DRV_FAULT: return "fault";
+    }
+    return "unknown";
 }
 
 const char *rig_state_name(rig_state_t state)
@@ -57,11 +73,34 @@ int rig_record_json(const rig_record_t *rec, char *buf, size_t len)
                      (long)rec->move.end, (unsigned long)rec->move.interval_us,
                      rec->move.completed ? "true" : "false");
         break;
-    case RIG_TOPIC_STATUS:
-        n = snprintf(buf, len, "{\"state\":\"%s\",\"position\":%ld}",
+    case RIG_TOPIC_STATUS: {
+        char motor[RIG_NAME_LEN * 6];
+        if (!json_escape(rec->status.motor, motor, sizeof motor)) break;
+        n = snprintf(buf, len,
+                     "{\"state\":\"%s\",\"position\":%ld,\"unit\":%u,"
+                     "\"motor\":\"%s\",\"driver\":\"%s\",\"enabled\":%s,"
+                     "\"mode\":\"%s\",\"home_required\":%s,"
+                     "\"drv_status\":\"0x%08lx\",\"sg_result\":%lu}",
                      rig_state_name(rec->status.state),
-                     (long)rec->status.position);
+                     (long)rec->status.position, (unsigned)rec->unit, motor,
+                     rig_drv_name(rec->status.driver),
+                     rec->status.enabled ? "true" : "false",
+                     rec->status.spread ? "spread" : "stealth",
+                     rec->status.home_required ? "true" : "false",
+                     (unsigned long)rec->status.drv_status,
+                     (unsigned long)rec->status.sg_result);
         break;
+    }
+    case RIG_TOPIC_EVENT: {
+        char name[RIG_NAME_LEN * 6];
+        char text[RIG_MSG_LEN * 6];
+        if (!json_escape(rec->event.name, name, sizeof name)) break;
+        if (!json_escape(rec->event.text, text, sizeof text)) break;
+        n = snprintf(buf, len,
+                     "{\"event\":\"%s\",\"drv_status\":\"0x%08lx\",\"text\":\"%s\"}",
+                     name, (unsigned long)rec->event.drv_status, text);
+        break;
+    }
     case RIG_TOPIC_REPLY: {
         char text[RIG_MSG_LEN * 6];   /* each byte can become \u00XX */
         if (!json_escape(rec->reply.text, text, sizeof text)) break;

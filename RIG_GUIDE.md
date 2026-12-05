@@ -13,29 +13,28 @@ no Zigbee and no keypad. It uses the same `motion`, `ramp` and
 
 ## Status
 
-This is the first version of the rig firmware (ticket #31). It has only
-the serial console and the `move`, `stop` and `status` commands. The
-driver UART, the encoder, the limit switch, MQTT and the test profiles
-come in later tickets.
+The rig firmware has the serial console, the driver UART (ticket #33),
+the unit selection and the hold rules. The encoder, the limit switch,
+MQTT and the test profiles come in later tickets.
 
-The driver is disabled after each move. Hold at idle stays off until the
-firmware sets `IHOLD` through UART (ticket #33).
+The firmware writes the TMC2209 registers through UART and reads them
+back. After a move, the driver stays enabled at the hold current
+(`IHOLD` 16), so that the load cannot turn the gearbox backwards. Only
+`release` and a driver fault disable the driver.
 
-**Bench result, 2026-11-21.** On the present test board, with the
-17HS4401 gearbox unit and no load, `move 24000 150` turned the output
-one revolution. `move -24000 150` turned it back to the start mark.
+**Bench result, 2026-11-21 (ticket #31, before UART).** On the old test
+board, with the 17HS4401 gearbox unit and no load, `move 24000 150`
+turned the output one revolution. `move -24000 150` turned it back to
+the start mark.
 
-Set Vref to 1.92 V before the first move, if the coil is approximately
-1.5 Ω. For a coil of approximately 2.6 Ω, refer to
-[Setting Vref](HARDWARE.md#setting-vref-current-limit). At 1.2 V, the gearbox unit
-did not turn at 150 µs, and it only vibrated at 1000 µs. A free motor
-turned correctly, so the board and the firmware were not the cause.
-Also make sure that the 24 V supply is on: without VM, the firmware
-reports each move as complete, but the motor does not turn.
+Set Vref to 1.92 V before the first move. The firmware sets
+`I_scale_analog`, so Vref is the scale of the current, and `IRUN`
+sets the current of each unit. At 1.2 V, the gearbox unit did not turn
+at 150 µs, and it only vibrated at 1000 µs.
 
-**WARNING:** Do not hang a load on the rig with this version. The driver
-is disabled between the moves, and the load can turn the gearbox
-backwards.
+**WARNING:** Do not hang a load on the rig before the limit switch
+(ticket #35) operates. Until then, nothing stops the container at the
+top.
 
 ## Wiring
 
@@ -161,9 +160,13 @@ shows what you type (`monitor_echo = yes`).
 
 | Command | Effect |
 |---|---|
-| `move <steps> <interval_us>` | Turn the motor by `<steps>` microsteps. A positive value turns in the + direction. A negative value turns in the − direction. `<interval_us>` is the step interval at cruise, from 40 to 1000 µs. |
-| `stop` | Decelerate and stop the move. |
-| `status` | Show the state (`idle` or `moving`) and the position in microsteps. |
+| `move <steps> <interval_us>` | Turn the motor by `<steps>` microsteps. A positive value turns in the + direction. A negative value turns in the − direction. `<interval_us>` is the step interval at cruise, from 40 to 1000 µs. The rig accepts a move only when a unit is set and the driver is ready. |
+| `stop` | Decelerate and stop the move. The driver holds after the stop. |
+| `status` | Show the state, the position, the unit, the driver, and the last `DRV_STATUS` and `SG_RESULT`. |
+| `unit <1\|2>` | Set the installed unit. Refer to [Change the unit](#change-the-unit). |
+| `release` | Disable the driver. The motor turns freely. The next `move` enables it again. |
+| `continue` | Clear a driver fault. The firmware writes the registers again. |
+| `mode <stealth\|spread>` | Select StealthChop2 (the default, as on the blind) or SpreadCycle. The mode is not kept after a reset. |
 
 The ramp is the same as on the blind: the first step is at 500 µs, and
 the acceleration has 800 steps. At 1/8 microstep through the 1:15
@@ -172,6 +175,73 @@ move of more than 400 000 microsteps.
 
 The words are case-sensitive. The rig rejects a command that is not
 correct and tells you why.
+
+### Units
+
+| Unit | Motor | `IRUN` | Current (RMS, Vref 1.92 V) |
+|---|---|---|---|
+| 1 | 17HS4401 | 31 | 1.36 A |
+| 2 | 42HS60 | 27 | 1.19 A |
+
+The two units use `IHOLD` 16, `IHOLDDELAY` 6 (a gradual decrease of
+approximately 2 s) and `TPWMTHRS` 0. NVS keeps the unit (namespace
+`rig`). The blind firmware uses the namespace `blind`, so the rig does
+not change the blind data of the board.
+
+### Change the unit
+
+**CAUTION: Put the container on the soft pad before you send
+`release`. When the driver is disabled, the load can turn the gearbox
+backwards.**
+
+1. Lower the container onto the soft pad.
+2. Send `release`.
+3. Disconnect the 24 V supply.
+4. Remove the 4 M4 bolts, and replace the gearbox unit.
+5. Connect the motor cable of the new unit to J7.
+6. Connect the 24 V supply.
+7. Send `unit 1` or `unit 2`.
+8. Make sure that the reply shows the correct motor and `IRUN`.
+
+After a unit change, the status shows `"home_required":true`. The home
+step comes with the limit switch (ticket #35).
+
+### The driver
+
+The firmware examines the driver each second.
+
+| Driver state | Meaning | What the rig does |
+|---|---|---|
+| `down` | No unit, no reply (no VM), or a register read back with a wrong value | It rejects `move`. It tries to write the registers again each second. |
+| `ready` | The registers were written and read back | It accepts `move`. |
+| `fault` | Overtemperature (`ot`), a short circuit (`s2g`, `s2vs`), `drv_err`, or an open load | It stops the move and disables the driver. It rejects `move` until `continue`. |
+
+The datasheet says that the open-load flags (`ola`, `olb`) can be wrong
+at standstill and in fast motion. Thus an open load is a fault only in a
+move at 300 µs or slower, and only when two reads in sequence show it.
+
+When VM goes off and on, the TMC2209 sets all its registers to their
+reset values (`GSTAT.reset`). The firmware stops the move and writes the
+registers again. Three failed reads in sequence also stop the move.
+
+### Bench check of the UART
+
+1. Connect USB, then 24 V.
+2. Send `unit 1`.
+3. Make sure that the reply shows `driver ready`.
+4. Send `status`. Make sure that `"driver":"ready"` is in the status.
+5. Send `move 24000 300`. After the move, turn the output shaft by hand.
+   The motor resists the turn.
+6. Send `release`. Turn the output shaft by hand. It turns freely.
+7. Disconnect the 24 V supply. Make sure that an event `driver_down`
+   comes in 3 seconds.
+8. Connect the 24 V supply. Make sure that an event `driver_ready`
+   comes.
+
+If the driver stays `down` with the text `write 0x00 failed (0x108)`,
+the echo is not correct. Measure the 1 kΩ on JP1 and the wire from J9
+pin 3 to J4 pin 4. With the text `read 0x02 failed (0x107)`, the driver
+does not reply. Make sure that VM is 24 V.
 
 ## Cycle script
 
@@ -201,32 +271,36 @@ the mark.
 
 The rig writes each record as one line: the topic, a space, and a JSON
 object. Later, the MQTT adapter (ticket #36) sends the same records to
-the broker. The topics then also contain the unit, for example
-`rig/<unit>/move` (ticket #33).
+the broker. The topics of a unit have the unit number in them.
 
 | Topic | When | Fields |
 |---|---|---|
-| `rig/status` | At each change of state, and for `status` | `state`, `position` |
-| `rig/move` | At the end of each move | `from`, `target`, `end`, `interval_us`, `completed` |
+| `rig/status` | At each change of state, and for `status` | `state`, `position`, `unit`, `motor`, `driver`, `enabled`, `mode`, `home_required`, `drv_status`, `sg_result` |
+| `rig/<unit>/move` | At the end of each move | `from`, `target`, `end`, `interval_us`, `completed` |
+| `rig/<unit>/event` | `driver_ready`, `driver_down`, `driver_fault` | `event`, `drv_status`, `text` |
 | `rig/reply` | The answer to a command | `ok`, `text` |
 
 An example session:
 
 ```text
+unit 1
+rig/1/event {"event":"driver_ready","drv_status":"0x00000000","text":""}
+rig/reply {"ok":true,"text":"unit: 1 (17HS4401, IRUN 31), driver ready, a home step is required"}
+rig/status {"state":"idle","position":0,"unit":1,"motor":"17HS4401","driver":"ready","enabled":false,"mode":"stealth","home_required":true,"drv_status":"0x00000000","sg_result":0}
 move 24000 150
-rig/status {"state":"moving","position":0}
-rig/move {"from":0,"target":24000,"end":24000,"interval_us":150,"completed":true}
-rig/status {"state":"idle","position":24000}
-move 100 20
-rig/reply {"ok":false,"text":"move: interval_us must be 40..1000"}
+rig/status {"state":"moving","position":0,...}
+rig/1/move {"from":0,"target":24000,"end":24000,"interval_us":150,"completed":true}
+rig/status {"state":"idle","position":24000,...,"enabled":true,...}
 ```
 
-`completed` is `false` when `stop` stopped the move before the target.
+`completed` is `false` when `stop` or a fault stopped the move before
+the target.
 
 ## Host tests
 
 The command parser, `rig_ctl` and the record text have host tests in
-`test/test_rig_ctl/`. Run all the host tests:
+`test/test_rig_ctl/`. The TMC2209 datagrams and register values have
+host tests in `test/test_tmc2209/`. Run all the host tests:
 
 ```bash
 pio test -e native

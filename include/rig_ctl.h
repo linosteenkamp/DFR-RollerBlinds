@@ -28,6 +28,15 @@ typedef struct {
     /* publish: the adapter must not block. It returns false when it did
      * not send the record. rig_ctl does not change a decision for that. */
     bool (*publish)(const rig_record_t *rec, uint8_t qos, bool retain);
+    /* driver: the TMC2209 UART (address 0). Each call blocks for a few ms. */
+    rig_err_t (*drv_write)(uint8_t reg, uint32_t value);
+    rig_err_t (*drv_read)(uint8_t reg, uint32_t *value);
+    /* hold at idle (motion_set_hold_at_idle). false disables the driver
+     * now when idle, or at the end of the move. true enables the driver
+     * at the next move, and keeps it enabled after the move. */
+    void (*drv_hold)(bool hold);
+    /* storage */
+    rig_err_t (*save_unit)(uint8_t unit);
 } rig_ports_t;
 
 typedef struct {
@@ -36,7 +45,18 @@ typedef struct {
     uint32_t min_interval_us;  /* the fastest interval that `move` accepts */
     uint32_t max_interval_us;  /* the slowest interval that `move` accepts */
     int32_t  hard_cap;         /* the longest move that `move` accepts */
+    uint8_t  unit;             /* the installed unit from NVS; 0 = not set */
 } rig_config_t;
+
+/* The driver settings of the test rig (spec, "Driver settings"). */
+#define RIG_IHOLD        16
+#define RIG_IHOLDDELAY   6     /* about 0.13 s for each current step: gradual */
+#define RIG_UNIT_COUNT   2
+/* Open load (ola, olb) is a fault only in slow motion. The datasheet
+ * says that the flags can be false at standstill and in fast motion. */
+#define RIG_OL_MIN_INTERVAL_US 300
+#define RIG_OL_READS     2     /* the number of reads in sequence with the flag */
+#define RIG_READ_FAILS   3     /* the number of failed reads in sequence: driver down */
 
 typedef struct {
     const rig_ports_t *io;
@@ -47,7 +67,25 @@ typedef struct {
     int32_t      move_target;
     uint32_t     move_interval_us;
     bool         stop_sent;    /* a stop of the current move was requested */
+    uint8_t      unit;         /* the installed unit; 0 = not set */
+    rig_drv_t    drv;
+    bool         enabled;      /* the driver is enabled (a move enabled it) */
+    bool         spread;       /* SpreadCycle; false = StealthChop2 */
+    bool         home_required;
+    uint32_t     drv_status;   /* the last DRV_STATUS that was read */
+    uint32_t     sg_result;    /* the last SG_RESULT that was read */
+    uint8_t      read_fails;   /* failed driver reads in sequence */
+    uint8_t      ol_reads;     /* open-load reads in sequence, in slow motion */
+    char         drv_msg[RIG_MSG_LEN];  /* why the driver is down or in fault */
 } rig_t;
+
+/* The motor and IRUN of a unit (1-based), or NULL for a unit that is not
+ * known. */
+typedef struct {
+    const char *motor;
+    uint8_t     irun;
+} rig_unit_t;
+const rig_unit_t *rig_unit(uint8_t unit);
 
 void rig_init(rig_t *r, const rig_ports_t *io, const rig_config_t *cfg);
 void rig_handle(rig_t *r, const rig_event_t *ev);

@@ -97,7 +97,29 @@ rig_parse_result_t rig_cmd_parse(const char *line, rig_cmd_t *out,
         *out = (rig_cmd_t){ .type = RIG_CMD_STATUS };
         return RIG_PARSE_OK;
     }
-    snprintf(err, RIG_MSG_LEN, "unknown command '%.16s' (move, stop, status)", w[0]);
+    if (strcmp(w[0], "unit") == 0) {
+        if (n != 2 || w[1][0] < '1' || w[1][0] > '9' || w[1][1] != '\0')
+            return fail(err, "usage: unit <1|2>");
+        *out = (rig_cmd_t){ .type = RIG_CMD_UNIT, .unit = (uint8_t)(w[1][0] - '0') };
+        return RIG_PARSE_OK;
+    }
+    if (strcmp(w[0], "release") == 0) {
+        if (n != 1) return fail(err, "usage: release");
+        *out = (rig_cmd_t){ .type = RIG_CMD_RELEASE };
+        return RIG_PARSE_OK;
+    }
+    if (strcmp(w[0], "continue") == 0) {
+        if (n != 1) return fail(err, "usage: continue");
+        *out = (rig_cmd_t){ .type = RIG_CMD_CONTINUE };
+        return RIG_PARSE_OK;
+    }
+    if (strcmp(w[0], "mode") == 0) {
+        if (n != 2 || (strcmp(w[1], "stealth") != 0 && strcmp(w[1], "spread") != 0))
+            return fail(err, "usage: mode <stealth|spread>");
+        *out = (rig_cmd_t){ .type = RIG_CMD_MODE, .spread = strcmp(w[1], "spread") == 0 };
+        return RIG_PARSE_OK;
+    }
+    snprintf(err, RIG_MSG_LEN, "unknown command '%.16s' (move, stop, status, unit, release, continue, mode)", w[0]);
     return RIG_PARSE_ERROR;
 }
 
