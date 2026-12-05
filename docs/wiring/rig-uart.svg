@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1000" height="300" viewBox="0 0 1000 300" role="img" aria-label="The single-wire UART of the TMC2209. XIAO D10, the UART TX, connects through 1 kilohm to the first PDN pin of the driver. XIAO D0, the UART RX, connects directly to the same pin. On the driver module, a 20 kilohm resistor pulls the pin to ground. The second PDN pin stays open.">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1000" height="300" viewBox="0 0 1000 300" role="img" aria-label="The single-wire UART of the TMC2209. XIAO D10, the UART TX, connects through 1 kilohm (a 0603 resistor across JP1 on the carrier board) to the first PDN pin of the driver. XIAO D0, the UART RX, connects directly to the same pin, through a wire from J9 pin 3 to J4 pin 4. On the driver module, a 20 kilohm resistor pulls the pin to ground. The second PDN pin stays open.">
 <style>
   svg { color: #34464c; font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; }
   text { font-size: 12px; fill: currentColor; }
@@ -42,8 +42,8 @@
       <text x="748" y="234" class="t-muted">second PDN pin: open</text>
       <g class="new">
         <text x="420" y="102" text-anchor="middle">1 kΩ</text>
-        <text x="420" y="152" text-anchor="middle">at the XIAO end</text>
-        <text x="450" y="226" text-anchor="middle">RX connects directly</text>
+        <text x="420" y="152" text-anchor="middle">0603 on JP1</text>
+        <text x="450" y="226" text-anchor="middle">J9 pin 3 → J4 pin 4</text>
       </g>
       <text x="500" y="284" text-anchor="middle" class="t-muted">One wire to the driver. When the driver replies, the 1 kΩ permits it to set the level.</text>
     </svg>

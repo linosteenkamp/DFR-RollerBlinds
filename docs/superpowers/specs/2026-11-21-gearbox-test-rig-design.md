@@ -143,22 +143,32 @@ The rig tests two complete gearbox units, one for each motor. The owner changes 
 
 ### Pin map (Seeed XIAO ESP32C6)
 
-| Pin | GPIO | Function |
-|---|---|---|
-| D0 | GPIO0 | TMC2209 UART RX (wired to `PDN_UART`) |
-| D1 | GPIO1 | DS18B20 data (4.7 kΩ pull-up to 3V3) |
-| D2 | GPIO2 | Status LED (optional) |
-| D3 | GPIO21 | KW11-2 limit switch (NC to GND, internal pull-up) |
-| D4 | GPIO22 | AS5600 SDA |
-| D5 | GPIO23 | AS5600 SCL |
-| D6 | GPIO16 | Not used. It stays empty as a buffer next to DIR. |
-| D7 | GPIO17 | DIR |
-| D8 | GPIO19 | STEP |
-| D9 | GPIO20 | EN |
-| D10 | GPIO18 | TMC2209 UART TX, through 1 kΩ to `PDN_UART` |
-| internal | GPIO3, GPIO14 | RF switch (GPIO3 low, GPIO14 for the U.FL antenna) |
+The rig board is the first carrier board rev A (`bench1` in z2m). This
+pin map was changed on 2026-12-05 for that board. On the carrier board,
+D3, D4 and D5 have the keypad RC filter (4.7 kΩ pull-up, 150 Ω and
+100 nF). The 100 nF capacitors make the I²C edges too slow. Thus the
+AS5600 moved from D4 and D5 to D6 and D2.
 
-The research suggested D6 for UART RX. This spec uses D0, because `HARDWARE.md` keeps D6 empty as a buffer next to DIR (GPIO17). `DIAG` is not connected.
+| Pin | GPIO | Function | On the carrier board |
+|---|---|---|---|
+| D0 | GPIO0 | TMC2209 UART RX (wired to `PDN_UART`) | J9 pin 3, with a wire to `TMC_UART` |
+| D1 | GPIO1 | DS18B20 data (4.7 kΩ pull-up to 3V3) | J9 pin 4 |
+| D2 | GPIO2 | AS5600 SCL (through the 150 Ω of the LED output) | J8 pin 2 (`LED`) |
+| D3 | GPIO21 | KW11-2 limit switch (NC to GND, internal pull-up) | J8 pin 3 (`FN`) |
+| D4 | GPIO22 | Not used (keypad Up filter) | J8 pin 4 |
+| D5 | GPIO23 | Not used (keypad Down filter) | J8 pin 5 |
+| D6 | GPIO16 | AS5600 SDA | J9 pin 5 |
+| D7 | GPIO17 | DIR | — |
+| D8 | GPIO19 | STEP | — |
+| D9 | GPIO20 | EN | — |
+| D10 | GPIO18 | TMC2209 UART TX, through 1 kΩ to `PDN_UART` | A 0603 1 kΩ across JP1 |
+| internal | GPIO3, GPIO14 | RF switch (GPIO3 low, GPIO14 for the U.FL antenna) | — |
+
+The rig has no status LED, because D2 is SCL. `DIAG` is not connected
+to a GPIO. Before 2026-12-05, the AS5600 was on D4 and D5, the LED was
+on D2, and D6 was empty as a buffer next to DIR. SDA on D6 is next to
+DIR. DIR changes only at the start of a move, so this is not a problem
+for I²C.
 
 ### Driver settings
 
@@ -299,5 +309,5 @@ Concept drawing (private): https://claude.ai/artifact/FXLXc8T28VVHLh5yVLnLWD
 - Make sure that the MQTT broker on the Pi accepts a new client, and find which authentication it uses.
 - Read the part number on the 42HS60 label. `HARDWARE.md` spells it `2HS60-1504JA05-020-03`.
 - Measure the coil resistance of the 42HS60. The research expects 2.5 Ω ±10 %.
-- If the bare test board has a buck regulator to the XIAO 5V pin, fit the 1N5822 diode against USB backfeed.
+- If the bare test board has a buck regulator to the XIAO 5V pin, fit the 1N5822 diode against USB backfeed. (The carrier board has its own diode, D3. Since 2026-12-05, the carrier board is the rig board.)
 

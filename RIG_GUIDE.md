@@ -39,21 +39,33 @@ backwards.
 
 ## Wiring
 
-This diagram shows the full rig board, on the pin map of the spec. The
-parts in teal are new for the rig. The other parts are the same as on
-the blind board.
+Since 2026-12-05, the rig board is the first carrier board rev A
+(`bench1` in z2m). The XIAO, the TMC2209, the 5 V regulator and the
+USB backfeed diode are on the carrier board. Thus the rig adds only a
+1 kΩ resistor, a wire, a header and the harness to the sensors.
+
+This diagram shows the rig on the carrier board, with the pin map of the
+spec. The parts in teal are new for the rig. The other parts are the
+carrier board as it is.
 
 ![Rig board wiring](docs/wiring/rig-wiring.svg)
 
 This diagram shows the single-wire UART of the driver. D10 sends
-through 1 kΩ, and D0 receives on the same wire:
+through 1 kΩ, and D0 receives on the same wire. On the carrier board,
+the 1 kΩ is a 0603 resistor across JP1. A wire on the bottom side
+connects J9 pin 3 (D0) to J4 pin 4 (`TMC_UART`).
 
 ![The driver UART line: D10 through 1 kΩ, D0 direct, to the first PDN pin](docs/wiring/rig-uart.svg)
 
+The AS5600 is on D6 (SDA) and D2 (SCL). The keypad RC filter of the
+carrier board puts 100 nF on D3, D4 and D5. These capacitors make the
+I²C edges too slow. The filter on D3 is satisfactory for the limit
+switch. The rig has no status LED, because D2 is SCL.
+
 **The HTML page is the master.** `docs/wiring/rig-wiring.html` has the
-two diagrams, the XIAO header table, the connectors, the changes to the
-present test board and the checks before power. Open it in a browser.
-To change the wiring:
+two diagrams, the XIAO header table, the connectors, the steps that
+prepare the carrier board and the checks before power. Open it in a
+browser. To change the wiring:
 
 1. Change the HTML.
 2. Extract the SVGs again:
@@ -65,8 +77,8 @@ To change the wiring:
 3. Commit the HTML and the SVGs together.
 
 The pin map is in three places: the spec, the HTML page, and
-`src/rig_main.c` when the firmware uses the pin. If you change a pin,
-change the three places. Then extract the SVGs again.
+`src/rig_main.c`. If you change a pin, change the three places. Then
+extract the SVGs again.
 
 ## Parts list
 
@@ -75,39 +87,42 @@ it. "Check" means that you possibly have it: make sure before you order.
 
 | Part | Quantity | Function | Status |
 |---|---|---|---|
-| Seeed XIAO ESP32C6 | 1 | Controller | Have |
-| BIGTREETECH TMC2209 V1.3 | 1 | Stepper driver | Have |
+| Carrier board rev A, `bench1`, with its XIAO ESP32C6 and TMC2209 V1.3 | 1 | The rig board | Have |
 | Gearbox unit with a 17HS4401 | 1 | Unit 1 | Have |
 | Gearbox unit with a 42HS60-1504JA05-D20-03 | 1 | Unit 2 | Have |
-| Motor cable for each unit, with a label | 2 | J1 to the motor. The two cables are not interchangeable. | Have |
-| KW11-2 microswitch with a roller lever | 1 | Top limit switch | Have |
-| 24 V PSU (LRS-50-24) | 1 | Power | Have |
-| Buck regulator 24 → 5 V (Mini560 Pro) | 1 | 5 V for the XIAO | Have |
-| 220 µF 35 V electrolytic capacitor | 1 | At the VM pin | Have |
-| 100 nF ceramic capacitor (`K104K20X7RH5TL2`) | 1 | At the VM pin, optional | Have |
-| 1N5822 Schottky diode | 1 | Buck 5 V to the XIAO 5V pin, against USB backfeed | Have (installed on the test board, 2026-11-21) |
-| 4.7 kΩ resistor (`RS-C-4K7-5%-0.5W`) | 1 (+2) | DS18B20 pull-up. Add 2 for SDA and SCL if the AS5600 module has no pull-ups. | Have |
-| 150 Ω resistor (`MF0204FTE52-150R`) and 3 mm LED (`L-7104SURC-E`) | 1 each | Status LED on D2, optional | Have |
+| Motor cable for each unit, with a label | 2 | J7 to the motor. The two cables are not interchangeable. | Have |
+| KW11-2 microswitch with a roller lever | 1 | Top limit switch, in the V-guide | Have |
+| 24 V PSU (LRS-50-24) | 1 | Power, to J1 | Have |
+| 1 kΩ resistor, 0603 | 1 | UART TX, across JP1 | Buy |
+| 1×7 male header, 2.54 mm | 1 | J9 | Check |
+| 4.7 kΩ resistor (`RS-C-4K7-5%-0.5W`) | 1 (+2) | DS18B20 pull-up, in the harness. Add 2 for SDA and SCL if the AS5600 module has no pull-ups. | Have |
+| JST XH 5-pin housing and crimp contacts | 1 | The plug for J8 | Check |
+| 2.54 mm Dupont housings and crimp contacts | 4 positions | The plugs for J9 pins 1, 2, 4 and 5 | Check |
 | U.FL antenna, 2.4 GHz | 1 | Wi-Fi (ticket #36) | Have |
 | 5 L water container (80 g empty) | 1 | Test load | Have |
-| AS5600 module | 1 (+1 spare) | Angle of the spool tube, on bracket 2. It must operate at 3.3 V (VDD5V and VDD3V3 connected together). | Buy |
-| Diametric magnet, 6 × 2.5 mm, N35 or stronger | 1 | In the end of the spool tube. Many AS5600 modules include one. The CAD sets the final size. | Buy |
-| DS18B20, TO-92 or a probe in a metal tube | 1 | Motor case temperature | Buy |
-| 1 kΩ resistor, 0.25 W | 1 | UART TX, D10 to the first PDN pin | Buy |
-| JST XH 2.54 mm headers, housings and crimp contacts: 2-, 3- and 4-pin | 1 of each | J2, J3 and J4 | Buy |
-| 4-core cable | 0.5 m | AS5600 to J2 | Buy |
-| 2-core and 3-core cable | 1 m each | KW11-2 to J4, DS18B20 to J3 | Check |
-| Braided cord, 2 mm (for example Dyneema), rated 20 kg or more | 3 m | Spool to the container | Buy |
-| Cord stopper: a bead with a 2 mm hole, or a crimp ferrule | 2 | Pushes the KW11-2 lever at the top limit | Buy |
-| M4 bolts, nuts and washers (the CAD sets the length) | 4 | Gearbox housing to bracket 1 | Buy |
-| M2 screws and nuts | 2 | KW11-2 to the board | Buy |
-| Thermal paste and heat-resistant tape | 1 | DS18B20 on the motor case | Check |
-| Snap hook | 1 | Cord to the container handle | Check |
-| Board, 300 × 1200 mm, and 2 clamps | 1 | The rig base on the work surface | Check |
+| AS5600 module HW-993 | 1 (+1 spare) | Angle of the spool tube, on bracket 2. It must operate at 3.3 V (VDD5V and VDD3V3 connected together). | Have |
+| Diametric magnet, Ø4 × 1.5 mm | 1 | In the end of the spool tube (pocket Ø4.2 × 1.6 mm) | Have |
+| DS18B20, TO-92 or a probe in a 6 mm metal tube | 1 | Motor case temperature | Have |
+| Ball bearing 61804-2RS1 | 1 | Bracket 2, for the journal of the spool tube | Check |
+| 4-core cable | 0.5 m | AS5600 to J8 and J9 | Buy |
+| 2-core and 3-core cable | 1 m each | KW11-2 to J8, DS18B20 to J9 | Check |
+| Braided cord, 2 mm (for example Dyneema), rated 20 kg or more | 3 m | Spool to the container. Tie it to the centre of the handle bar. | Buy |
+| M4 bolts, nuts and washers. Measure the length on the housing. | 4 | Gearbox housing to bracket 1 | Buy |
+| M2.5 × 8 screws with washers | 4 | HW-993 to bracket 2 (Ø2.1 pilot holes, Ø4.1 holes in the module) | Buy |
+| M2 screws and nuts | 2 | KW11-2 to the V-guide | Buy |
+| Countersunk wood screws, 4 × 20 mm | 8 | The feet of the two brackets | Buy |
+| Countersunk wood screws, 4 × 16 mm | 7 | The cord slot insert (3) and the V-guide (4, from below) | Buy |
+| Cable tie, 200 × 4.8 mm, nylon | 1 | Holds the DS18B20 clip on the motor | Check |
+| Thermal paste | 1 | Between the DS18B20 and the motor case | Check |
+| Board, 200 × 900 × 20 mm, and 2 clamps | 1 | The rig base on the work surface | Have |
 | Soft pad (foam or a towel) | 1 | Under the container, in case it falls | Check |
 
-The CAD work (ticket #30) sets the support bearing of bracket 2 and the
-tube length. Add the bearing to this list when the CAD selects it.
+The printed parts are in `hardware/rig/stl/`. The DS18B20 clip goes on
+the top face of the motor, at the middle of the motor length. Put a
+small quantity of thermal paste on the sensor. Then tighten the cable
+tie in the groove above the sensor. Print the clip in PETG or ASA,
+because the motor case can be hotter than the softening temperature of
+PLA.
 
 ## Build and flash
 

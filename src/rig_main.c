@@ -22,10 +22,18 @@
 static const char *TAG = "RIG";
 
 /* ---- GPIO map: XIAO ESP32C6, D-number → GPIO (refer to the spec) ----
- * The driver pins are the same as on the blind. */
+ * The rig board is the carrier board rev A (bench1). The driver pins are
+ * the same as on the blind. D4 and D5 are not used: the keypad filter of
+ * the carrier board puts 100 nF on them, which is too slow for I²C. */
 #define PIN_STEP     19     /* D8 */
 #define PIN_DIR      17     /* D7 */
 #define PIN_EN       20     /* D9 */
+#define PIN_UART_TX  18     /* D10, through 1 kΩ (JP1) to PDN_UART */
+#define PIN_UART_RX  0      /* D0, J9 pin 3, wired to PDN_UART */
+#define PIN_ONEWIRE  1      /* D1, J9 pin 4: DS18B20 (ticket #37) */
+#define PIN_SCL      2      /* D2, J8 pin 2 (LED output, 150 Ω): AS5600 (ticket #34) */
+#define PIN_LIMIT    21     /* D3, J8 pin 3 (FN): KW11-2 NC (ticket #35) */
+#define PIN_SDA      16     /* D6, J9 pin 5: AS5600 (ticket #34) */
 #define PIN_RF_SW_EN 3      /* low = switch enabled */
 #define PIN_RF_ANT   14     /* low = ceramic, high = U.FL */
 
