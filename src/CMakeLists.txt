@@ -31,6 +31,7 @@ elseif(FW_APP STREQUAL "rig")
     set(APP_SRCS
         "rig_main.c"
         "rig_ctl.c"
+        "rig_limit.c"
         "rig_cmd.c"
         "rig_record.c"
         "rig_console.c"

@@ -23,7 +23,8 @@ typedef struct {
     /* motion */
     rig_err_t (*motion_start)(int32_t from_steps, int32_t to_steps,
                               const motion_profile_t *prof, int32_t hard_cap);
-    void      (*motion_stop)(void);
+    void      (*motion_stop)(void);    /* decelerate, then stop */
+    void      (*motion_halt)(void);    /* stop at the next step, no ramp */
     int32_t   (*motion_steps)(void);   /* the live position */
     /* publish: the adapter must not block. It returns false when it did
      * not send the record. rig_ctl does not change a decision for that. */
@@ -58,6 +59,20 @@ typedef struct {
 #define RIG_OL_READS     2     /* the number of reads in sequence with the flag */
 #define RIG_READ_FAILS   3     /* the number of failed reads in sequence: driver down */
 
+/* The home step (spec, "Procedures"). + is up, to the top limit switch. */
+#define RIG_UP               1
+#define RIG_HOME_LIFT_US     300     /* the lift to the switch */
+#define RIG_HOME_SLOW_US     1000    /* the slow move down, until the switch closes */
+#define RIG_HOME_BACKOFF_MAX 24000   /* one output revolution: the switch must close in it */
+#define RIG_HOME_MARGIN_STEPS 2400    /* the move down after the switch closed */
+
+typedef enum {
+    RIG_HOME_NONE,      /* no home step */
+    RIG_HOME_LIFT,      /* up, until the switch opens */
+    RIG_HOME_BACKOFF,   /* slowly down, until the switch closes: position 0 */
+    RIG_HOME_MARGIN,    /* down RIG_HOME_MARGIN_STEPS, clear of the switch */
+} rig_home_t;
+
 typedef struct {
     const rig_ports_t *io;
     rig_config_t cfg;
@@ -77,6 +92,15 @@ typedef struct {
     uint8_t      read_fails;   /* failed driver reads in sequence */
     uint8_t      ol_reads;     /* open-load reads in sequence, in slow motion */
     char         drv_msg[RIG_MSG_LEN];  /* why the driver is down or in fault */
+    /* the top limit switch */
+    bool         limit_open;   /* the last state from the adapter */
+    bool         limit_fault;  /* it opened outside a home step; `continue` clears it */
+    /* the home step */
+    rig_home_t   home;         /* the phase; RIG_HOME_NONE = no home step */
+    bool         home_abort;   /* stop, a fault or the limit ended the home step */
+    bool         home_hit;     /* LIFT: the switch opened */
+    bool         home_closed;  /* BACKOFF: the switch closed */
+    int32_t      home_zero;    /* BACKOFF: the position where the switch closed */
 } rig_t;
 
 /* The motor and IRUN of a unit (1-based), or NULL for a unit that is not

@@ -14,8 +14,10 @@ no Zigbee and no keypad. It uses the same `motion`, `ramp` and
 ## Status
 
 The rig firmware has the serial console, the driver UART (ticket #33),
-the unit selection, the hold rules, and Wi-Fi and MQTT (ticket #36). The
-encoder, the limit switch and the test profiles come in later tickets.
+the unit selection, the hold rules, Wi-Fi and MQTT (ticket #36), and the
+top limit switch with the home step (ticket #35). The encoder, the
+interrupted-run check (ticket #34) and the test profiles come in later
+tickets.
 
 The firmware writes the TMC2209 registers through UART and reads them
 back. After a move, the driver stays enabled at the hold current
@@ -32,9 +34,10 @@ Set Vref to 1.92 V before the first move. The firmware sets
 sets the current of each unit. At 1.2 V, the gearbox unit did not turn
 at 150 µs, and it only vibrated at 1000 µs.
 
-**WARNING:** Do not hang a load on the rig before the limit switch
-(ticket #35) operates. Until then, nothing stops the container at the
-top.
+**WARNING:** Do not hang a load on the rig before you test the limit
+switch (refer to [Bench check of the limit switch](#bench-check-of-the-limit-switch)).
+On `bench1`, the switch is on its NO contact. Then a broken switch wire
+does not stop the rig, and the container can go into the spool.
 
 ## Wiring
 
@@ -169,6 +172,7 @@ shows what you type (`monitor_echo = yes`).
 | `release` | Disable the driver. The motor turns freely. The next `move` enables it again. |
 | `continue` | Clear a driver fault. The firmware writes the registers again. |
 | `mode <stealth\|spread>` | Select StealthChop2 (the default, as on the blind) or SpreadCycle. The mode is not kept after a reset. |
+| `home` | Find the top limit switch, and set position 0. Refer to [The home step](#the-home-step). |
 
 The ramp is the same as on the blind: the first step is at 500 µs, and
 the acceleration has 800 steps. At 1/8 microstep through the 1:15
@@ -205,8 +209,8 @@ backwards.**
 7. Send `unit 1` or `unit 2`.
 8. Make sure that the reply shows the correct motor and `IRUN`.
 
-After a unit change, the status shows `"home_required":true`. The home
-step comes with the limit switch (ticket #35).
+After a unit change, the status shows `"home_required":true`. Send
+`home`.
 
 ### The driver
 
@@ -246,6 +250,59 @@ wire from J9 pin 3 to J4 pin 4. Then install the XIAO, and measure its
 D0 pin to J9 pin 3. Expect 0 Ω. On `bench1`, a bad contact in the XIAO
 socket gave 260 kΩ. With the text `read 0x02 failed (0x107)`, the driver
 does not reply. Make sure that VM is 24 V.
+
+### The top limit switch
+
+The KW11-2 connects D3 (J8 pin 3) to GND (J8 pin 1). The firmware reads
+it each 1 ms, with a 10 ms filter. "Open" means that the container is at
+the top.
+
+| Wiring | At the top | A broken wire |
+|---|---|---|
+| NC contact (the spec) | Stops the rig | Stops the rig |
+| NO contact (`bench1` now) | Stops the rig | **Is not found** |
+
+`LIMIT_NORMALLY_OPEN` in `src/rig_main.c` selects the contact. It is
+`true` for `bench1`. Move the wire to NC, then set it to `false`.
+
+When the switch opens outside a home step, the rig stops the motor at
+the next step, with no ramp. The driver holds. The rig sends the event
+`limit_fault`. Then:
+
+- The rig rejects a move up. It accepts `home`.
+- The rig accepts a move down.
+- `continue` clears the fault, but only when the switch is closed.
+
+### The home step
+
+`home` sets position 0 at the top limit switch. + is up.
+
+1. The rig lifts at 300 µs until the switch opens. Then it stops at once.
+2. It moves down at 1000 µs until the switch closes. Position 0 is where
+   the switch closes.
+3. It moves down 2400 microsteps more, clear of the switch.
+4. It sends the event `home_done`, and the status shows
+   `"home_required":false`.
+
+When the switch is open at the start, the rig starts at step 2. A home
+step also clears a limit fault. `stop`, a fault, or a switch that opens
+in step 3 ends the home step with the event `home_failed`. The rig also
+sends `home_failed` when the switch does not open in 400 000
+microsteps, or does not close in 24 000 microsteps.
+
+### Bench check of the limit switch
+
+1. Send `move 120000 300`. Push the lever. The motor stops at once, and
+   the event `limit_fault` comes.
+2. Release the lever. Send `move 100 300`. The rig rejects it.
+3. Send `continue`. The reply shows `the limit fault is clear`.
+4. Send `home`. Push the lever for 2 s, then release it. The motor stops,
+   then turns slowly down, then stops. The event `home_done` comes.
+5. With NC wiring only: disconnect a switch wire. The event
+   `limit_fault` comes.
+
+**Bench result, 2026-12-06 (`bench1`, 17HS4401 with no gearbox, switch
+on NO).** Steps 1 to 4 passed. Step 5 is not possible with NO wiring.
 
 ## Network (Wi-Fi and MQTT)
 
@@ -381,9 +438,9 @@ in them.
 
 | Topic | When | Fields |
 |---|---|---|
-| `rig/status` | At each change of state, and for `status` | `state`, `position`, `unit`, `motor`, `driver`, `enabled`, `mode`, `home_required`, `drv_status`, `sg_result` |
+| `rig/status` | At each change of state, and for `status` | `state`, `position`, `unit`, `motor`, `driver`, `enabled`, `mode`, `home_required`, `drv_status`, `sg_result`, `limit`, `limit_fault`, `homing` |
 | `rig/<unit>/move` | At the end of each move | `from`, `target`, `end`, `interval_us`, `completed` |
-| `rig/<unit>/event` | `driver_ready`, `driver_down`, `driver_fault` | `event`, `drv_status`, `text` |
+| `rig/<unit>/event` | `driver_ready`, `driver_down`, `driver_fault`, `limit_fault`, `home_done`, `home_failed` | `event`, `drv_status`, `text` |
 | `rig/reply` | The answer to a command | `ok`, `text` |
 
 An example session:
@@ -392,7 +449,7 @@ An example session:
 unit 1
 rig/1/event {"event":"driver_ready","drv_status":"0x00000000","text":""}
 rig/reply {"ok":true,"text":"unit: 1 (17HS4401, IRUN 31), driver ready, a home step is required"}
-rig/status {"state":"idle","position":0,"unit":1,"motor":"17HS4401","driver":"ready","enabled":false,"mode":"stealth","home_required":true,"drv_status":"0x00000000","sg_result":0}
+rig/status {"state":"idle","position":0,"unit":1,"motor":"17HS4401","driver":"ready","enabled":false,"mode":"stealth","home_required":true,"drv_status":"0x00000000","sg_result":0,"limit":"closed","limit_fault":false,"homing":false}
 move 24000 150
 rig/status {"state":"moving","position":0,...}
 rig/1/move {"from":0,"target":24000,"end":24000,"interval_us":150,"completed":true}

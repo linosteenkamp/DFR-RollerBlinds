@@ -57,7 +57,10 @@ static void publish_status(rig_t *r)
                                      .spread = r->spread,
                                      .home_required = r->home_required,
                                      .drv_status = r->drv_status,
-                                     .sg_result = r->sg_result } };
+                                     .sg_result = r->sg_result,
+                                     .limit_open = r->limit_open,
+                                     .limit_fault = r->limit_fault,
+                                     .homing = r->home != RIG_HOME_NONE } };
     snprintf(rec.status.motor, sizeof rec.status.motor, "%s", u ? u->motor : "");
     (void)r->io->publish(&rec, QOS_STATUS, true);
 }
@@ -132,13 +135,30 @@ static bool configure(rig_t *r)
     return true;
 }
 
-/* Stop the current move, if there is one. The motor decelerates. */
+/* Stop the current move, if there is one. The motor decelerates. This
+ * also ends a home step. */
 static void stop_move(rig_t *r)
 {
+    if (r->home != RIG_HOME_NONE) r->home_abort = true;
     if (r->state == RIG_STATE_MOVING && !r->stop_sent) {
         r->io->motion_stop();
         r->stop_sent = true;
     }
+}
+
+/* Stop the current move at the next step, with no ramp. The driver
+ * holds. The caller decides if this ends a home step. */
+static void halt_move(rig_t *r)
+{
+    if (r->state == RIG_STATE_MOVING) {
+        r->io->motion_halt();
+        r->stop_sent = true;
+    }
+}
+
+static bool is_up(int32_t steps)
+{
+    return (int64_t)steps * RIG_UP > 0;
 }
 
 /* Configure the driver. On success: READY. On failure: DOWN. Publishes
@@ -219,6 +239,27 @@ static void handle_tick(rig_t *r)
 
 /* ---------------------------------------------------------------- commands */
 
+/* Start a move from the current position. The caller checked the state,
+ * the driver and the range. */
+static rig_err_t begin_move(rig_t *r, int32_t target, uint32_t interval_us)
+{
+    /* The driver holds after the move, until `release` or a driver fault. */
+    r->io->drv_hold(true);
+    motion_profile_t prof = { .cruise_us   = interval_us,
+                              .start_us    = r->cfg.start_us,
+                              .accel_steps = r->cfg.accel_steps };
+    rig_err_t err = r->io->motion_start(r->pos, target, &prof, r->cfg.hard_cap);
+    if (err != RIG_OK) return err;
+    r->enabled          = true;
+    r->state            = RIG_STATE_MOVING;
+    r->move_from        = r->pos;
+    r->move_target      = target;
+    r->move_interval_us = interval_us;
+    r->stop_sent        = false;
+    r->ol_reads         = 0;
+    return RIG_OK;
+}
+
 static void handle_move(rig_t *r, const rig_cmd_t *c)
 {
     char msg[RIG_MSG_LEN];
@@ -261,25 +302,21 @@ static void handle_move(rig_t *r, const rig_cmd_t *c)
         return;
     }
 
-    /* The driver holds after the move, until `release` or a driver fault. */
-    r->io->drv_hold(true);
-    motion_profile_t prof = { .cruise_us   = c->interval_us,
-                              .start_us    = r->cfg.start_us,
-                              .accel_steps = r->cfg.accel_steps };
-    rig_err_t err = r->io->motion_start(r->pos, (int32_t)target, &prof,
-                                        r->cfg.hard_cap);
+    if (is_up(c->steps) && r->limit_open) {
+        reply(r, false, "move: the top limit switch is open, only a move down is permitted");
+        return;
+    }
+    if (is_up(c->steps) && r->limit_fault) {
+        reply(r, false, "move: limit fault, send continue (a move down is permitted)");
+        return;
+    }
+
+    rig_err_t err = begin_move(r, (int32_t)target, c->interval_us);
     if (err != RIG_OK) {
         snprintf(msg, sizeof msg, "move: motion_start failed (0x%x)", (unsigned)err);
         reply(r, false, msg);
         return;
     }
-    r->enabled          = true;
-    r->state            = RIG_STATE_MOVING;
-    r->move_from        = r->pos;
-    r->move_target      = (int32_t)target;
-    r->move_interval_us = c->interval_us;
-    r->stop_sent        = false;
-    r->ol_reads         = 0;
     publish_status(r);
 }
 
@@ -289,8 +326,10 @@ static void handle_stop(rig_t *r)
         reply(r, true, "stop: not moving");
         return;
     }
+    bool homing = r->home != RIG_HOME_NONE;
     stop_move(r);
-    reply(r, true, "stop: the motor decelerates");
+    reply(r, true, homing ? "stop: the motor decelerates, the home step stops"
+                          : "stop: the motor decelerates");
 }
 
 static void handle_status(rig_t *r)
@@ -348,8 +387,19 @@ static void handle_release(rig_t *r)
 static void handle_continue(rig_t *r)
 {
     char msg[RIG_MSG_LEN];
+    bool limit_cleared = false;
+    if (r->limit_fault) {
+        if (r->limit_open) {
+            reply(r, false, "continue: the top limit switch is still open, move down first");
+            return;
+        }
+        r->limit_fault = false;
+        limit_cleared = true;
+    }
     if (r->drv != RIG_DRV_FAULT) {
-        reply(r, true, "continue: no fault");
+        reply(r, true, limit_cleared ? "continue: the limit fault is clear"
+                                     : "continue: no fault");
+        if (limit_cleared) publish_status(r);
         return;
     }
     if (bring_up(r)) {
@@ -378,6 +428,145 @@ static void handle_mode(rig_t *r, bool spread)
     publish_status(r);
 }
 
+/* ------------------------------------------------------------- home step */
+
+static void home_end(rig_t *r, bool ok, const char *why)
+{
+    char msg[RIG_MSG_LEN];
+    r->home = RIG_HOME_NONE;
+    if (ok) {
+        r->home_required = false;
+        r->limit_fault   = false;   /* the switch is closed again */
+        snprintf(msg, sizeof msg, "position 0 is where the switch closes, now at %ld",
+                 (long)r->pos);
+        publish_event(r, "home_done", msg);
+    } else {
+        publish_event(r, "home_failed", why);
+    }
+}
+
+static void handle_home(rig_t *r)
+{
+    char msg[RIG_MSG_LEN];
+    if (r->state != RIG_STATE_IDLE) {
+        reply(r, false, "home: busy, a move is not complete");
+        return;
+    }
+    if (r->unit == 0) {
+        reply(r, false, "home: no unit, send unit 1 or unit 2");
+        return;
+    }
+    if (r->drv == RIG_DRV_FAULT) {
+        snprintf(msg, sizeof msg, "home: driver fault (%s), send continue", r->drv_msg);
+        reply(r, false, msg);
+        return;
+    }
+    if (r->drv != RIG_DRV_READY) {
+        snprintf(msg, sizeof msg, "home: the driver is not ready (%s)", r->drv_msg);
+        reply(r, false, msg);
+        return;
+    }
+    r->home_abort    = false;
+    r->home_hit      = false;
+    r->home_closed   = false;
+    r->home_required = true;   /* until the home step is complete */
+    /* At the switch already: only the slow move down is necessary. */
+    bool at_top = r->limit_open;
+    int64_t target = at_top ? (int64_t)r->pos - RIG_UP * RIG_HOME_BACKOFF_MAX
+                            : (int64_t)r->pos + RIG_UP * (int64_t)r->cfg.hard_cap;
+    if (target < INT32_MIN || target > INT32_MAX) {
+        reply(r, false, "home: the target is out of range");
+        return;
+    }
+    rig_err_t err = begin_move(r, (int32_t)target,
+                               at_top ? RIG_HOME_SLOW_US : RIG_HOME_LIFT_US);
+    if (err != RIG_OK) {
+        snprintf(msg, sizeof msg, "home: motion_start failed (0x%x)", (unsigned)err);
+        reply(r, false, msg);
+        return;
+    }
+    r->home = at_top ? RIG_HOME_BACKOFF : RIG_HOME_LIFT;
+    reply(r, true, at_top ? "home: the switch is open, lowering until it closes"
+                          : "home: lifting to the top limit switch");
+    publish_status(r);
+}
+
+/* The next phase of the home step, after a move of the home step ended. */
+static void home_next(rig_t *r)
+{
+    char msg[RIG_MSG_LEN];
+    if (r->home_abort) {
+        home_end(r, false, "the home step stopped (stop, fault or limit)");
+        return;
+    }
+    switch (r->home) {
+    case RIG_HOME_LIFT:
+        if (!r->home_hit) {
+            home_end(r, false, "the switch did not open in the lift");
+            return;
+        }
+        if (!r->limit_open) {
+            /* The switch closed again in the halt: it closes here. */
+            r->home_closed = true;
+            r->home_zero   = r->pos;
+            break;   /* to BACKOFF below */
+        }
+        if (begin_move(r, r->pos - RIG_UP * RIG_HOME_BACKOFF_MAX, RIG_HOME_SLOW_US) != RIG_OK) {
+            home_end(r, false, "motion_start failed");
+            return;
+        }
+        r->home = RIG_HOME_BACKOFF;
+        return;
+    case RIG_HOME_BACKOFF:
+        break;
+    case RIG_HOME_MARGIN:
+        home_end(r, true, "");
+        return;
+    case RIG_HOME_NONE:
+        return;
+    }
+
+    /* BACKOFF ended. */
+    if (!r->home_closed) {
+        snprintf(msg, sizeof msg, "the switch did not close in %d steps down",
+                 RIG_HOME_BACKOFF_MAX);
+        home_end(r, false, msg);
+        return;
+    }
+    r->pos -= r->home_zero;   /* the switch closes at position 0 */
+    if (begin_move(r, r->pos - RIG_UP * RIG_HOME_MARGIN_STEPS, RIG_HOME_SLOW_US) != RIG_OK) {
+        home_end(r, false, "motion_start failed");
+        return;
+    }
+    r->home = RIG_HOME_MARGIN;
+}
+
+static void handle_limit(rig_t *r, bool open)
+{
+    r->limit_open = open;
+    bool moving = r->state == RIG_STATE_MOVING;
+    if (open) {
+        if (r->home == RIG_HOME_LIFT && !r->home_abort) {
+            /* The home step found the switch. */
+            r->home_hit = true;
+            halt_move(r);
+        } else if (r->home == RIG_HOME_BACKOFF && !r->home_abort) {
+            /* The switch is open at the start of this phase. */
+        } else {
+            /* The top limit, or a broken wire: stop at once and hold. */
+            if (r->home != RIG_HOME_NONE) r->home_abort = true;
+            if (moving) halt_move(r);
+            r->limit_fault = true;
+            publish_event(r, "limit_fault", "the top limit switch opened, or its wire broke");
+        }
+    } else if (r->home == RIG_HOME_BACKOFF && moving && !r->home_abort && !r->home_closed) {
+        r->home_closed = true;
+        r->home_zero   = r->io->motion_steps();
+        halt_move(r);
+    }
+    publish_status(r);
+}
+
 static void handle_motion_done(rig_t *r, int32_t steps, bool completed)
 {
     /* Only a move that rig_ctl started can end. Ignore an item that
@@ -393,6 +582,7 @@ static void handle_motion_done(rig_t *r, int32_t steps, bool completed)
                                    .end = steps, .interval_us = r->move_interval_us,
                                    .completed = completed } };
     (void)r->io->publish(&rec, QOS_MOVE, false);
+    if (r->home != RIG_HOME_NONE) home_next(r);
     publish_status(r);
 }
 
@@ -404,8 +594,8 @@ void rig_init(rig_t *r, const rig_ports_t *io, const rig_config_t *cfg)
     r->state = RIG_STATE_IDLE;
     r->drv   = RIG_DRV_DOWN;
     r->unit  = rig_unit(cfg->unit) ? cfg->unit : 0;
-    /* The position after a boot is not known. The home step (ticket #35)
-     * sets it. */
+    /* The position after a boot is not known. The home step sets it. The
+     * limit adapter sends the state of the switch after the boot. */
     r->home_required = true;
     snprintf(r->drv_msg, sizeof r->drv_msg, "%s",
              r->unit ? "not configured yet" : "no unit: send unit 1 or unit 2");
@@ -423,6 +613,7 @@ void rig_handle(rig_t *r, const rig_event_t *ev)
         case RIG_CMD_RELEASE:  handle_release(r);              break;
         case RIG_CMD_CONTINUE: handle_continue(r);             break;
         case RIG_CMD_MODE:     handle_mode(r, ev->cmd.spread); break;
+        case RIG_CMD_HOME:     handle_home(r);                 break;
         }
         break;
     case RIG_EVT_BAD_CMD:
@@ -433,6 +624,9 @@ void rig_handle(rig_t *r, const rig_event_t *ev)
         break;
     case RIG_EVT_TICK:
         handle_tick(r);
+        break;
+    case RIG_EVT_LIMIT:
+        handle_limit(r, ev->limit.open);
         break;
     }
 }

@@ -1038,7 +1038,8 @@ static void test_record_status_json(void)
     TEST_ASSERT_EQUAL_STRING(
         "{\"state\":\"moving\",\"position\":6123,\"unit\":1,\"motor\":\"17HS4401\","
         "\"driver\":\"ready\",\"enabled\":true,\"mode\":\"stealth\","
-        "\"home_required\":true,\"drv_status\":\"0x80000000\",\"sg_result\":42}", J);
+        "\"home_required\":true,\"drv_status\":\"0x80000000\",\"sg_result\":42,"
+        "\"limit\":\"closed\",\"limit_fault\":false,\"homing\":false}", J);
 }
 
 static void test_record_reply_json_escapes_the_text(void)
@@ -1057,6 +1058,228 @@ static void test_record_json_buffer_too_small(void)
     char small[10];
     TEST_ASSERT_EQUAL_INT(-1, rig_record_json(&r, small, sizeof small));
     TEST_ASSERT_EQUAL_CHAR('\0', small[0]);
+}
+
+/* ===================== the limit switch and home ===================== */
+
+static void limit(bool open)
+{
+    rig_event_t e = { .type = RIG_EVT_LIMIT, .limit = { .open = open } };
+    rig_handle(&R, &e);
+}
+
+static void test_parse_home(void)
+{
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("home"));
+    TEST_ASSERT_EQUAL(RIG_CMD_HOME, P.type);
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("home 3"));
+    TEST_ASSERT_EQUAL_STRING("usage: home", ERR);
+}
+
+static void test_limit_open_in_a_move_halts_and_holds(void)
+{
+    boot();
+    cmd_move(24000, 300);
+    F.n = 0;
+    limit(true);
+    TEST_ASSERT_EQUAL(1, f_count(F_MOTION_HALT));
+    TEST_ASSERT_EQUAL(0, f_count(F_MOTION_STOP));
+    TEST_ASSERT_EQUAL(0, f_count(F_DRV_HOLD));        /* the driver holds */
+    TEST_ASSERT_NOT_NULL(f_last_event("limit_fault"));
+    TEST_ASSERT_TRUE(R.limit_fault);
+    const frec_t *s = f_last_topic(RIG_TOPIC_STATUS);
+    TEST_ASSERT_TRUE(s->rec.status.limit_open);
+    TEST_ASSERT_TRUE(s->rec.status.limit_fault);
+    done(3000, false);
+    TEST_ASSERT_EQUAL(RIG_STATE_IDLE, R.state);
+    TEST_ASSERT_TRUE(R.enabled);
+}
+
+static void test_limit_open_at_idle_is_a_fault(void)
+{
+    boot();
+    limit(true);                                      /* a broken wire */
+    TEST_ASSERT_EQUAL(0, f_count(F_MOTION_HALT));
+    TEST_ASSERT_NOT_NULL(f_last_event("limit_fault"));
+    TEST_ASSERT_TRUE(R.limit_fault);
+}
+
+static void test_limit_closed_at_boot_is_not_a_fault(void)
+{
+    boot();
+    limit(false);
+    TEST_ASSERT_NULL(f_last_event("limit_fault"));
+    TEST_ASSERT_FALSE(R.limit_fault);
+}
+
+static void test_limit_open_permits_only_a_move_down(void)
+{
+    boot();
+    limit(true);
+    F.n = 0;
+    cmd_move(100, 300);
+    assert_reply(false, "only a move down");
+    TEST_ASSERT_EQUAL(0, f_count(F_MOTION_START));
+    cmd_move(-100, 300);
+    TEST_ASSERT_EQUAL(1, f_count(F_MOTION_START));
+}
+
+static void test_continue_clears_the_limit_fault_only_when_closed(void)
+{
+    boot();
+    limit(true);
+    cmd(RIG_CMD_CONTINUE);
+    assert_reply(false, "still open");
+    TEST_ASSERT_TRUE(R.limit_fault);
+    limit(false);
+    cmd_move(100, 300);
+    assert_reply(false, "limit fault");               /* latched until continue */
+    cmd(RIG_CMD_CONTINUE);
+    assert_reply(true, "limit fault is clear");
+    TEST_ASSERT_FALSE(R.limit_fault);
+    F.n = 0;
+    cmd_move(100, 300);
+    TEST_ASSERT_EQUAL(1, f_count(F_MOTION_START));
+}
+
+static void test_home_lifts_backs_off_and_sets_zero(void)
+{
+    boot();
+    limit(false);
+    R.pos = 5000;
+    F.n = 0;
+    cmd(RIG_CMD_HOME);
+    assert_reply(true, "lifting");
+    const frec_t *m = f_last(F_MOTION_START);
+    TEST_ASSERT_EQUAL_INT32(5000, m->from);
+    TEST_ASSERT_EQUAL_INT32(5000 + RIG_UP * HARD_CAP, m->to);
+    TEST_ASSERT_EQUAL_UINT32(RIG_HOME_LIFT_US, m->prof.cruise_us);
+    TEST_ASSERT_TRUE(f_last_topic(RIG_TOPIC_STATUS)->rec.status.homing);
+
+    limit(true);                                      /* the switch opens */
+    TEST_ASSERT_EQUAL(1, f_count(F_MOTION_HALT));
+    TEST_ASSERT_NULL(f_last_event("limit_fault"));
+    TEST_ASSERT_FALSE(R.limit_fault);
+
+    done(9000, false);                                /* BACKOFF starts */
+    m = f_last(F_MOTION_START);
+    TEST_ASSERT_EQUAL_INT32(9000, m->from);
+    TEST_ASSERT_EQUAL_INT32(9000 - RIG_UP * RIG_HOME_BACKOFF_MAX, m->to);
+    TEST_ASSERT_EQUAL_UINT32(RIG_HOME_SLOW_US, m->prof.cruise_us);
+
+    F.steps = 8800;
+    limit(false);                                     /* the switch closes */
+    TEST_ASSERT_EQUAL(2, f_count(F_MOTION_HALT));
+
+    done(8799, false);                                /* MARGIN starts */
+    TEST_ASSERT_EQUAL_INT32(-1, R.pos);
+    m = f_last(F_MOTION_START);
+    TEST_ASSERT_EQUAL_INT32(-1, m->from);
+    TEST_ASSERT_EQUAL_INT32(-1 - RIG_UP * RIG_HOME_MARGIN_STEPS, m->to);
+
+    done(-1 - RIG_UP * RIG_HOME_MARGIN_STEPS, true);
+    TEST_ASSERT_NOT_NULL(f_last_event("home_done"));
+    TEST_ASSERT_FALSE(R.home_required);
+    TEST_ASSERT_EQUAL(RIG_HOME_NONE, R.home);
+    TEST_ASSERT_EQUAL(RIG_STATE_IDLE, R.state);
+    TEST_ASSERT_FALSE(f_last_topic(RIG_TOPIC_STATUS)->rec.status.homing);
+}
+
+static void test_home_at_the_switch_starts_with_the_move_down(void)
+{
+    boot();
+    limit(true);                                      /* after a limit fault */
+    F.n = 0;
+    cmd(RIG_CMD_HOME);
+    assert_reply(true, "lowering");
+    TEST_ASSERT_EQUAL_INT32(-RIG_UP * RIG_HOME_BACKOFF_MAX, f_last(F_MOTION_START)->to);
+    F.steps = -300;
+    limit(false);
+    done(-301, false);
+    TEST_ASSERT_EQUAL_INT32(-1, R.pos);
+    done(-1 - RIG_UP * RIG_HOME_MARGIN_STEPS, true);
+    TEST_ASSERT_NOT_NULL(f_last_event("home_done"));
+    TEST_ASSERT_FALSE(R.limit_fault);                 /* the home step clears it */
+    TEST_ASSERT_FALSE(R.home_required);
+}
+
+static void test_home_fails_when_the_switch_does_not_open(void)
+{
+    boot();
+    limit(false);
+    cmd(RIG_CMD_HOME);
+    done(HARD_CAP, true);                             /* the full lift, no switch */
+    TEST_ASSERT_NOT_NULL(f_last_event("home_failed"));
+    TEST_ASSERT_TRUE(R.home_required);
+    TEST_ASSERT_EQUAL(RIG_HOME_NONE, R.home);
+    TEST_ASSERT_EQUAL(RIG_STATE_IDLE, R.state);
+}
+
+static void test_home_fails_when_the_switch_does_not_close(void)
+{
+    boot();
+    limit(true);
+    cmd(RIG_CMD_HOME);
+    done(-RIG_UP * RIG_HOME_BACKOFF_MAX, true);
+    const frec_t *e = f_last_event("home_failed");
+    TEST_ASSERT_NOT_NULL(e);
+    TEST_ASSERT_NOT_NULL(strstr(e->rec.event.text, "did not close"));
+    TEST_ASSERT_TRUE(R.home_required);
+}
+
+static void test_stop_ends_the_home_step(void)
+{
+    boot();
+    limit(false);
+    cmd(RIG_CMD_HOME);
+    cmd(RIG_CMD_STOP);
+    assert_reply(true, "home step stops");
+    F.n = 0;
+    done(2000, false);
+    TEST_ASSERT_EQUAL(0, f_count(F_MOTION_START));    /* no next phase */
+    TEST_ASSERT_NOT_NULL(f_last_event("home_failed"));
+    TEST_ASSERT_TRUE(R.home_required);
+}
+
+static void test_limit_open_in_the_margin_is_a_fault(void)
+{
+    boot();
+    limit(true);
+    cmd(RIG_CMD_HOME);
+    F.steps = -300;
+    limit(false);
+    done(-301, false);                                /* MARGIN */
+    F.n = 0;
+    limit(true);
+    TEST_ASSERT_EQUAL(1, f_count(F_MOTION_HALT));
+    TEST_ASSERT_NOT_NULL(f_last_event("limit_fault"));
+    done(-200, false);
+    TEST_ASSERT_NOT_NULL(f_last_event("home_failed"));
+    TEST_ASSERT_TRUE(R.home_required);
+}
+
+static void test_home_needs_a_ready_driver_and_idle(void)
+{
+    boot_unit(1);                                     /* no tick: driver down */
+    cmd(RIG_CMD_HOME);
+    assert_reply(false, "not ready");
+    boot();
+    cmd_move(1000, 300);
+    cmd(RIG_CMD_HOME);
+    assert_reply(false, "busy");
+}
+
+static void test_a_driver_fault_ends_the_home_step(void)
+{
+    boot();
+    limit(false);
+    cmd(RIG_CMD_HOME);
+    F.regs[TMC_REG_DRV_STATUS] = TMC_DRV_OT;
+    tick();
+    TEST_ASSERT_EQUAL(RIG_DRV_FAULT, R.drv);
+    done(1500, false);
+    TEST_ASSERT_NOT_NULL(f_last_event("home_failed"));
+    TEST_ASSERT_EQUAL(RIG_HOME_NONE, R.home);
 }
 
 int main(void)
@@ -1142,5 +1365,19 @@ int main(void)
     RUN_TEST(test_record_status_json);
     RUN_TEST(test_record_reply_json_escapes_the_text);
     RUN_TEST(test_record_json_buffer_too_small);
+    RUN_TEST(test_parse_home);
+    RUN_TEST(test_limit_open_in_a_move_halts_and_holds);
+    RUN_TEST(test_limit_open_at_idle_is_a_fault);
+    RUN_TEST(test_limit_closed_at_boot_is_not_a_fault);
+    RUN_TEST(test_limit_open_permits_only_a_move_down);
+    RUN_TEST(test_continue_clears_the_limit_fault_only_when_closed);
+    RUN_TEST(test_home_lifts_backs_off_and_sets_zero);
+    RUN_TEST(test_home_at_the_switch_starts_with_the_move_down);
+    RUN_TEST(test_home_fails_when_the_switch_does_not_open);
+    RUN_TEST(test_home_fails_when_the_switch_does_not_close);
+    RUN_TEST(test_stop_ends_the_home_step);
+    RUN_TEST(test_limit_open_in_the_margin_is_a_fault);
+    RUN_TEST(test_home_needs_a_ready_driver_and_idle);
+    RUN_TEST(test_a_driver_fault_ends_the_home_step);
     return UNITY_END();
 }

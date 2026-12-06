@@ -55,6 +55,9 @@ typedef struct {
             bool        home_required;  /* a home step is necessary before a test */
             uint32_t    drv_status;     /* the last DRV_STATUS that was read */
             uint32_t    sg_result;      /* the last SG_RESULT that was read */
+            bool        limit_open;     /* the top limit switch is open now */
+            bool        limit_fault;    /* the switch opened; `continue` clears it */
+            bool        homing;         /* a home step is in progress */
         } status;
         struct {
             char     name[RIG_NAME_LEN];   /* for example "driver_fault" */

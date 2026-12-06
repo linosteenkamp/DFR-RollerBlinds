@@ -71,7 +71,7 @@ pio run --target erase
 | `ctl` | `src/ctl.c` | Pure: all dispatcher decisions (gesture matrix, calibration procedure, preemption, persistence policy), behind `ctl_ports_t` | `test/test_ctl/` |
 | `keypad_logic` | `src/keypad_logic.c` | Pure: press/release + time → Tap / Hold / Fn-long / three-key reset. It classifies each key independently. There are no cross-key latches. | `test/test_keypad/`, `test/test_press_classification/` |
 | `blind_store` | `src/blind_store.c` | NVS persistence (namespace `blind`) | — |
-| `motion` | `src/motion.c` | GPTimer ISR step generation, DIR/EN, the step counter. It posts its own `motion_done_t` item to a queue with one slot. The blind dispatcher converts that item to `APP_EVT_MOTION_DONE`. The driver is disabled after each move, unless hold at idle is set (the test rig sets it for each move). | — |
+| `motion` | `src/motion.c` | GPTimer ISR step generation, DIR/EN, the step counter. It posts its own `motion_done_t` item to a queue with one slot. The blind dispatcher converts that item to `APP_EVT_MOTION_DONE`. The driver is disabled after each move, unless hold at idle is set (the test rig sets it for each move). `motion_halt()` stops at the next step with no ramp (the rig limit switch). | — |
 | `rf_switch` | `src/rf_switch.c` | Enables the XIAO RF switch and selects the antenna, before the radio starts | — |
 | `status_led` | `src/status_led.c` | LED pattern player (one external LED) | — |
 | `covering` | `src/covering.c` | Window Covering cluster build and reports, and the action handler that sends to the queue | — |
@@ -95,6 +95,7 @@ The test rig firmware (`FW_APP=rig`) has these modules. Refer to
 | `rig_record` | `src/rig_record.c` | Pure: the topic and the JSON text of a published record | `test/test_rig_ctl/` |
 | `tmc2209` | `src/tmc2209.c` | Pure: the TMC2209 UART datagrams, the CRC and the register values | `test/test_tmc2209/` |
 | `tmc_uart` | `src/tmc_uart.c` | The single-wire UART to the TMC2209 (D10 TX through 1 kΩ, D0 RX). It checks the echo. | — |
+| `rig_limit` | `src/rig_limit.c` | The top limit switch on D3: a 1 ms read through `key_filter`. It puts each change at the front of the queue. `LIMIT_NORMALLY_OPEN` selects the NC or the NO contact. | — |
 | `rig_store` | `src/rig_store.c` | NVS of the rig (namespace `rig`): the installed unit and the network settings | — |
 | `rig_net_cfg` | `src/rig_net_cfg.c` | Pure: the serial-only commands `wifi`, `mqtt` and `net`, and the settings text with no passwords | `test/test_rig_net/` |
 | `rig_net` | `src/rig_net.c` | Wi-Fi, SNTP and MQTT. It takes commands from `rig/cmd`. A publish task sends the records, so that the dispatcher never waits for the network. | — |

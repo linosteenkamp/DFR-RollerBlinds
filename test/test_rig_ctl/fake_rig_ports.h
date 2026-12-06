@@ -10,7 +10,7 @@
 #include "tmc2209.h"
 
 typedef enum {
-    F_MOTION_START, F_MOTION_STOP, F_PUBLISH, F_DRV_WRITE, F_DRV_HOLD,
+    F_MOTION_START, F_MOTION_STOP, F_MOTION_HALT, F_PUBLISH, F_DRV_WRITE, F_DRV_HOLD,
     F_SAVE_UNIT,
     F__COUNT
 } fcall_t;
@@ -101,6 +101,8 @@ static rig_err_t p_motion_start(int32_t from, int32_t to,
 
 static void p_motion_stop(void) { f_add(F_MOTION_STOP); }
 
+static void p_motion_halt(void) { f_add(F_MOTION_HALT); }
+
 static int32_t p_motion_steps(void) { return F.steps; }
 
 static bool p_publish(const rig_record_t *rec, uint8_t qos, bool retain)
@@ -148,6 +150,7 @@ static rig_err_t p_save_unit(uint8_t unit)
 static const rig_ports_t FAKE_PORTS = {
     .motion_start = p_motion_start,
     .motion_stop  = p_motion_stop,
+    .motion_halt  = p_motion_halt,
     .motion_steps = p_motion_steps,
     .publish      = p_publish,
     .drv_write    = p_drv_write,

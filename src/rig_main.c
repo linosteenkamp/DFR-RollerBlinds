@@ -22,6 +22,7 @@
 #include "rig_console.h"
 #include "rig_ctl.h"
 #include "rig_event.h"
+#include "rig_limit.h"
 #include "rig_net.h"
 #include "rig_store.h"
 #include "tmc_uart.h"
@@ -35,11 +36,15 @@ static const char *TAG = "RIG";
 #define PIN_STEP     19     /* D8 */
 #define PIN_DIR      17     /* D7 */
 #define PIN_EN       20     /* D9 */
-#define PIN_UART_TX  18     /* D10, through 1 kΩ (JP1) to PDN_UART */
+#define PIN_UART_TX  18     /* D10, through 1 kΩ to PDN_UART */
 #define PIN_UART_RX  0      /* D0, J9 pin 3, wired to PDN_UART */
 #define PIN_ONEWIRE  1      /* D1, J9 pin 4: DS18B20 (ticket #37) */
 #define PIN_SCL      2      /* D2, J8 pin 2 (LED output, 150 Ω): AS5600 (ticket #34) */
-#define PIN_LIMIT    21     /* D3, J8 pin 3 (FN): KW11-2 NC (ticket #35) */
+#define PIN_LIMIT    21     /* D3, J8 pin 3 (FN): KW11-2 to GND */
+/* bench1 has the KW11-2 on its NO contact (the owner accepted the risk on
+ * 2026-12-06). A broken wire is then NOT found. The spec wiring is NC:
+ * set this to false after the wire moves to NC. */
+#define LIMIT_NORMALLY_OPEN true
 #define PIN_SDA      16     /* D6, J9 pin 5: AS5600 (ticket #34) */
 #define PIN_RF_SW_EN 3      /* low = switch enabled */
 #define PIN_RF_ANT   14     /* low = ceramic, high = U.FL */
@@ -77,6 +82,7 @@ static bool publish_all(const rig_record_t *rec, uint8_t qos, bool retain)
 static const rig_ports_t PORTS = {
     .motion_start = motion_start,
     .motion_stop  = motion_stop,
+    .motion_halt  = motion_halt,
     .motion_steps = motion_current_steps,
     .publish      = publish_all,
     .drv_write    = tmc_uart_write,
@@ -164,6 +170,10 @@ void app_main(void)
      * idle for each move, and clears it for `release` and a driver fault. */
     motion_set_hold_at_idle(false);
 
+    /* The limit adapter sends the state of the switch now, and each
+     * change at the front of the queue. */
+    ESP_ERROR_CHECK(rig_limit_init(PIN_LIMIT, LIMIT_NORMALLY_OPEN, s_queue));
+
     ESP_ERROR_CHECK(rig_console_init(s_queue));
     /* After the console: MQTT puts its commands in the queue through it.
      * A network fault does not stop the rig: the console still works. */
@@ -179,7 +189,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_timer_start_periodic(tick, TICK_US));
 
     ESP_LOGI(TAG, "test rig ready, unit %u. Commands: move <steps> <interval_us>, stop, "
-                  "status, unit <1|2>, release, continue, mode <stealth|spread> "
+                  "status, unit <1|2>, release, continue, mode <stealth|spread>, home "
                   "(interval_us %u..%u). Serial only: wifi, mqtt, net", (unsigned)unit, (unsigned)RAMP_MIN_CRUISE_US,
              (unsigned)RAMP_MAX_CRUISE_US);
 }

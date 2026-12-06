@@ -19,6 +19,7 @@ typedef enum {
     RIG_CMD_RELEASE,  /* release: disable the driver */
     RIG_CMD_CONTINUE, /* continue: clear a driver fault */
     RIG_CMD_MODE,     /* mode <stealth|spread> */
+    RIG_CMD_HOME,     /* home: find the top limit switch, and set position 0 */
 } rig_cmd_type_t;
 
 /* A command that the parser accepted. The parser checks only the syntax.
@@ -36,6 +37,7 @@ typedef enum {
     RIG_EVT_BAD_CMD,      /* .error: the parser rejected a command */
     RIG_EVT_MOTION_DONE,  /* .done: motion stopped */
     RIG_EVT_TICK,         /* each second: examine the driver */
+    RIG_EVT_LIMIT,        /* .limit: the top limit switch changed (and once at boot) */
 } rig_event_type_t;
 
 typedef struct {
@@ -47,6 +49,9 @@ typedef struct {
             int32_t steps;      /* the final absolute position */
             bool    completed;  /* false = stopped before the target */
         } done;
+        struct {
+            bool open;          /* true = open: at the top, or a broken wire */
+        } limit;
     };
 } rig_event_t;
 

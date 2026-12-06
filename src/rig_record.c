@@ -80,7 +80,8 @@ int rig_record_json(const rig_record_t *rec, char *buf, size_t len)
                      "{\"state\":\"%s\",\"position\":%ld,\"unit\":%u,"
                      "\"motor\":\"%s\",\"driver\":\"%s\",\"enabled\":%s,"
                      "\"mode\":\"%s\",\"home_required\":%s,"
-                     "\"drv_status\":\"0x%08lx\",\"sg_result\":%lu}",
+                     "\"drv_status\":\"0x%08lx\",\"sg_result\":%lu,"
+                     "\"limit\":\"%s\",\"limit_fault\":%s,\"homing\":%s}",
                      rig_state_name(rec->status.state),
                      (long)rec->status.position, (unsigned)rec->unit, motor,
                      rig_drv_name(rec->status.driver),
@@ -88,7 +89,10 @@ int rig_record_json(const rig_record_t *rec, char *buf, size_t len)
                      rec->status.spread ? "spread" : "stealth",
                      rec->status.home_required ? "true" : "false",
                      (unsigned long)rec->status.drv_status,
-                     (unsigned long)rec->status.sg_result);
+                     (unsigned long)rec->status.sg_result,
+                     rec->status.limit_open ? "open" : "closed",
+                     rec->status.limit_fault ? "true" : "false",
+                     rec->status.homing ? "true" : "false");
         break;
     }
     case RIG_TOPIC_EVENT: {
