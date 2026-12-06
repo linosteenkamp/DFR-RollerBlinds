@@ -65,8 +65,13 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        /* Log each new reason once, not at each attempt. Refer to
+         * wifi_err_reason_t, for example 201 = the network was not found. */
+        static int last_reason = -1;
         const wifi_event_sta_disconnected_t *d = data;
-        if (s_wifi_up) ESP_LOGW(TAG, "wifi down (reason %d)", d->reason);
+        if (s_wifi_up || d->reason != last_reason)
+            ESP_LOGW(TAG, "wifi down (reason %d, rssi %d)", d->reason, d->rssi);
+        last_reason = d->reason;
         s_wifi_up = false;
         esp_timer_stop(s_reconnect);   /* ESP_ERR_INVALID_STATE when it is not running */
         esp_timer_start_once(s_reconnect, RECONNECT_US);
