@@ -14,8 +14,8 @@ no Zigbee and no keypad. It uses the same `motion`, `ramp` and
 ## Status
 
 The rig firmware has the serial console, the driver UART (ticket #33),
-the unit selection and the hold rules. The encoder, the limit switch,
-MQTT and the test profiles come in later tickets.
+the unit selection, the hold rules, and Wi-Fi and MQTT (ticket #36). The
+encoder, the limit switch and the test profiles come in later tickets.
 
 The firmware writes the TMC2209 registers through UART and reads them
 back. After a move, the driver stays enabled at the hold current
@@ -243,6 +243,101 @@ the echo is not correct. Measure the 1 kΩ on JP1 and the wire from J9
 pin 3 to J4 pin 4. With the text `read 0x02 failed (0x107)`, the driver
 does not reply. Make sure that VM is 24 V.
 
+## Network (Wi-Fi and MQTT)
+
+The rig takes commands from MQTT and sends its records to the Mosquitto
+broker on the Pi (`192.168.1.3:1883`). A logger on the Pi writes the
+records to a file. After the provisioning, the rig needs USB only to
+flash new firmware.
+
+The broker has a user `rig` for the rig. Its password is in
+`~/.config/dfr-rig/rig.env` on the Mac (mode 600). This file is not in
+the repository.
+
+### Provision the rig
+
+1. Add the Wi-Fi settings to `~/.config/dfr-rig/rig.env`:
+
+   ```text
+   RIG_WIFI_SSID=<the network name>
+   RIG_WIFI_PASS=<the network password>
+   ```
+
+   The ESP32-C6 uses only 2.4 GHz. A value that starts with `op://` is a
+   1Password reference, and the script reads it with `op read`.
+2. Close the serial monitor.
+3. Run the provisioning script:
+
+   ```bash
+   ~/.platformio/penv/bin/python tools/rig_provision.py
+   ```
+
+The script sends `wifi` and `mqtt`, resets the rig, and sends `net`
+until MQTT is up. It never shows a password.
+
+**CAUTION: Put the load on the floor before a reset.** At a reset, the
+driver is disabled until the next move. A load can then turn the gearbox
+backwards.
+
+### Network commands (serial only)
+
+| Command | Effect |
+|---|---|
+| `wifi <ssid> <password>` | Save the Wi-Fi settings. Use `""` as the password for an open network. |
+| `mqtt <uri> <user> <password>` | Save the broker settings, for example `mqtt mqtt://192.168.1.3:1883 rig <password>`. |
+| `net` | Show Wi-Fi, MQTT, the time, and the saved settings. It never shows a password. |
+
+A word can be in double quotes, for a space in it. A word cannot contain
+a double quote. The rig uses new settings at the next reset. These three
+commands do not operate from MQTT: a password must not go through the
+broker.
+
+### MQTT topics
+
+| Topic | Direction | Content |
+|---|---|---|
+| `rig/cmd` | To the rig | One command line, for example `move 24000 150`. All the commands except `wifi`, `mqtt` and `net`. |
+| `rig/reply`, `rig/status`, `rig/<unit>/...` | From the rig | The records in [Output](#output). `rig/status` is retained. |
+| `rig/online` | From the rig | `true` (retained) when the rig connects. The broker sets `false` when the rig disconnects. |
+
+Send a command from the Pi:
+
+```bash
+mosquitto_pub -h localhost -u rig -P <password> -t rig/cmd -m "status"
+```
+
+When Wi-Fi or the broker stops, the rig continues. It drops the records
+that it cannot send, and it connects again when the network returns.
+The serial console continues to show all the records.
+
+### The logger on the Pi
+
+The service `rig-logger` writes each `rig/#` message to
+`~/rig-log/rig.log` on the Pi. Each line has the time, the topic and
+the JSON. The service file is `tools/rig-logger/rig-logger.service`.
+The broker password is in `~/.config/rig-logger-xdg/mosquitto_sub`
+(mode 600) on the Pi. The service does not change z2m or Mosquitto.
+
+To install it again:
+
+1. Copy the service file to `/etc/systemd/system/` on the Pi.
+2. Write `-u rig` and `-P <password>` on two lines in
+   `~/.config/rig-logger-xdg/mosquitto_sub`.
+3. Start the service:
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now rig-logger
+   ```
+
+To read the log:
+
+```bash
+tail -f ~/rig-log/rig.log
+```
+
+The file has no rotation. Examine its size during long tests.
+
 ## Cycle script
 
 `tools/rig_cycle.py` runs back-and-forth cycles through the serial
@@ -269,9 +364,10 @@ the mark.
 
 ## Output
 
-The rig writes each record as one line: the topic, a space, and a JSON
-object. Later, the MQTT adapter (ticket #36) sends the same records to
-the broker. The topics of a unit have the unit number in them.
+The rig writes each record as one line on the serial console: the topic,
+a space, and a JSON object. It also sends each record to the broker,
+with the same topic and JSON. The topics of a unit have the unit number
+in them.
 
 | Topic | When | Fields |
 |---|---|---|
@@ -300,7 +396,8 @@ the target.
 
 The command parser, `rig_ctl` and the record text have host tests in
 `test/test_rig_ctl/`. The TMC2209 datagrams and register values have
-host tests in `test/test_tmc2209/`. Run all the host tests:
+host tests in `test/test_tmc2209/`. The network commands have host
+tests in `test/test_rig_net/`. Run all the host tests:
 
 ```bash
 pio test -e native

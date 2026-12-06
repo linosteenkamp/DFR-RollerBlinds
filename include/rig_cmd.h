@@ -2,7 +2,7 @@
 #define RIG_CMD_H
 
 /* The command parser of the test rig (pure). It changes one line of text
- * from the serial console (and later MQTT) into a rig_cmd_t. It checks
+ * from the serial console or MQTT into a rig_cmd_t. It checks
  * only the syntax. rig_ctl checks the ranges and makes all decisions. */
 
 #include <stdbool.h>
@@ -25,7 +25,7 @@ rig_parse_result_t rig_cmd_parse(const char *line, rig_cmd_t *out,
  * the last byte, because a terminal sends them when the operator corrects
  * a typing error. CR or LF ends the line. When the line is full, the
  * remaining bytes are ignored, and the parser rejects the line as too long. */
-#define RIG_LINE_LEN 128   /* longer than the parser limit, with the NUL */
+#define RIG_LINE_LEN 256   /* the network commands are long (rig_net_cfg.h) */
 
 typedef struct {
     char   buf[RIG_LINE_LEN];  /* always NUL-terminated */

@@ -1,8 +1,8 @@
 #ifndef RIG_EVENT_H
 #define RIG_EVENT_H
 
-/* The queue item of the test rig firmware. The serial console (and later
- * MQTT) and the dispatcher share it. Only the dispatcher task gives it to
+/* The queue item of the test rig firmware. The serial console, MQTT and
+ * the dispatcher share it. Only the dispatcher task gives it to
  * rig_handle(). Pure C, with no ESP-IDF headers, for the host tests. */
 
 #include <stdbool.h>

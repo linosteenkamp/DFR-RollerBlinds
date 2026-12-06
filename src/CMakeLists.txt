@@ -37,8 +37,11 @@ elseif(FW_APP STREQUAL "rig")
         "rig_store.c"
         "tmc2209.c"
         "tmc_uart.c"
+        "rig_net_cfg.c"
+        "rig_net.c"
     )
-    set(APP_REQUIRES esp_driver_usb_serial_jtag esp_driver_uart vfs)
+    set(APP_REQUIRES esp_driver_usb_serial_jtag esp_driver_uart vfs
+        esp_wifi esp_netif lwip mqtt)
 else()
     message(FATAL_ERROR "Unknown FW_APP '${FW_APP}' (expected: blind, rig)")
 endif()

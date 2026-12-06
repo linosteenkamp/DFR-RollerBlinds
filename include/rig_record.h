@@ -3,8 +3,8 @@
 
 /* The records that rig_ctl publishes, and their text form (pure). rig_ctl
  * fills a rig_record_t. The publish adapter makes the topic and the JSON
- * with the functions below. The serial console prints them now. The MQTT
- * adapter (ticket #36) will send them. */
+ * with the functions below. The serial console prints them, and
+ * the MQTT adapter sends them. */
 
 #include <stdbool.h>
 #include <stddef.h>

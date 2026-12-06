@@ -52,7 +52,7 @@ pio run -e seeed_xiao_esp32c6_zigbee_test -t upload -t monitor
 # Gearbox test rig (FW_APP=rig; no Zigbee, no keypad; refer to RIG_GUIDE.md)
 pio run -e seeed_xiao_esp32c6_rig -t upload -t monitor
 
-# Host tests (position / ramp / keypad_logic / key_filter / trace_ring / ctl / rig_ctl / tmc2209 — pure C, Unity)
+# Host tests (position / ramp / keypad_logic / key_filter / trace_ring / ctl / rig_ctl / tmc2209 / rig_net — pure C, Unity)
 pio test -e native
 
 # Clean / erase flash (before re-provisioning in development)
@@ -95,9 +95,11 @@ The test rig firmware (`FW_APP=rig`) has these modules. Refer to
 | `rig_record` | `src/rig_record.c` | Pure: the topic and the JSON text of a published record | `test/test_rig_ctl/` |
 | `tmc2209` | `src/tmc2209.c` | Pure: the TMC2209 UART datagrams, the CRC and the register values | `test/test_tmc2209/` |
 | `tmc_uart` | `src/tmc_uart.c` | The single-wire UART to the TMC2209 (D10 TX through 1 kΩ, D0 RX). It checks the echo. | — |
-| `rig_store` | `src/rig_store.c` | NVS of the rig (namespace `rig`): the installed unit | — |
-| `rig_console` | `src/rig_console.c` | The serial console: it reads the command lines, and it is the publish port (it does not block) | — |
-| `rig_main` | `src/rig_main.c` | Wiring: the GPIO map, the constants, the ports table, the queues, the dispatcher loop | — |
+| `rig_store` | `src/rig_store.c` | NVS of the rig (namespace `rig`): the installed unit and the network settings | — |
+| `rig_net_cfg` | `src/rig_net_cfg.c` | Pure: the serial-only commands `wifi`, `mqtt` and `net`, and the settings text with no passwords | `test/test_rig_net/` |
+| `rig_net` | `src/rig_net.c` | Wi-Fi, SNTP and MQTT. It takes commands from `rig/cmd`. A publish task sends the records, so that the dispatcher never waits for the network. | — |
+| `rig_console` | `src/rig_console.c` | The serial console: it reads the command lines, handles the network commands, and writes the records (it does not block) | — |
+| `rig_main` | `src/rig_main.c` | Wiring: the GPIO map, the constants, the ports table (publish goes to the console and to MQTT), the queues, the dispatcher loop | — |
 | `rig_event` | `include/rig_event.h` | The queue item of the rig | — |
 
 ### Shared modules and FW_APP

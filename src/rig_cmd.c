@@ -119,6 +119,12 @@ rig_parse_result_t rig_cmd_parse(const char *line, rig_cmd_t *out,
         *out = (rig_cmd_t){ .type = RIG_CMD_MODE, .spread = strcmp(w[1], "spread") == 0 };
         return RIG_PARSE_OK;
     }
+    /* The serial console parses these before it calls this function
+     * (rig_net_cfg.h). Thus they arrive here only from MQTT. */
+    if (strcmp(w[0], "wifi") == 0 || strcmp(w[0], "mqtt") == 0 || strcmp(w[0], "net") == 0) {
+        snprintf(err, RIG_MSG_LEN, "%s: use the serial console for this command", w[0]);
+        return RIG_PARSE_ERROR;
+    }
     snprintf(err, RIG_MSG_LEN, "unknown command '%.16s' (move, stop, status, unit, release, continue, mode)", w[0]);
     return RIG_PARSE_ERROR;
 }

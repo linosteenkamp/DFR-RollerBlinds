@@ -4,9 +4,12 @@
  * table that connects rig_ctl to the real modules, and the dispatcher loop
  * that gives rig_ctl one event at a time.
  *
- * The rig firmware has no Zigbee and no keypad. Refer to RIG_GUIDE.md and
+ * The rig firmware has no Zigbee and no keypad. It takes commands from the
+ * serial console and from MQTT (rig/cmd), and sends each record to both. Refer to RIG_GUIDE.md and
  * to the spec docs/superpowers/specs/2026-11-21-gearbox-test-rig-design.md.
  */
+#include <string.h>
+
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -19,6 +22,7 @@
 #include "rig_console.h"
 #include "rig_ctl.h"
 #include "rig_event.h"
+#include "rig_net.h"
 #include "rig_store.h"
 #include "tmc_uart.h"
 
@@ -61,11 +65,20 @@ static QueueHandle_t    s_done_q;   /* motion_done_t only, one slot */
 static QueueSetHandle_t s_qset;     /* s_queue + s_done_q */
 static rig_t            s_rig;      /* owned by the dispatcher task */
 
+/* The publish port: each record goes to the serial console and to MQTT.
+ * The two calls do not block. The result is true when one of them sent it. */
+static bool publish_all(const rig_record_t *rec, uint8_t qos, bool retain)
+{
+    bool con = rig_console_publish(rec, qos, retain);
+    bool net = rig_net_publish(rec, qos, retain);
+    return con || net;
+}
+
 static const rig_ports_t PORTS = {
     .motion_start = motion_start,
     .motion_stop  = motion_stop,
     .motion_steps = motion_current_steps,
-    .publish      = rig_console_publish,
+    .publish      = publish_all,
     .drv_write    = tmc_uart_write,
     .drv_read     = tmc_uart_read,
     .drv_hold     = motion_set_hold_at_idle,
@@ -109,8 +122,7 @@ static void dispatcher_task(void *pv)
 
 void app_main(void)
 {
-    /* The radio is not used yet. Ticket #36 adds Wi-Fi. The switch is
-     * set now, so that it is correct before the radio starts. */
+    /* Set the RF switch before Wi-Fi starts. */
     ESP_ERROR_CHECK(rf_switch_init(PIN_RF_SW_EN, PIN_RF_ANT, RF_ANT_UFL));
 
     s_queue = xQueueCreate(CMD_QUEUE_LEN, sizeof(rig_event_t));
@@ -126,9 +138,14 @@ void app_main(void)
      * it cannot keep the unit. The rig does not erase NVS: the partition
      * also has the data of the blind firmware. */
     uint8_t unit = 0;
+    static rig_net_cfg_t net;   /* all zero = no network when NVS does not open */
     esp_err_t nerr = rig_store_init();
-    if (nerr == ESP_OK) unit = rig_store_load_unit();
-    else ESP_LOGE(TAG, "NVS init failed (%s)", esp_err_to_name(nerr));
+    if (nerr == ESP_OK) {
+        unit = rig_store_load_unit();
+        rig_store_load_net(&net);
+    } else {
+        ESP_LOGE(TAG, "NVS init failed (%s)", esp_err_to_name(nerr));
+    }
 
     const rig_config_t cfg = {
         .start_us        = START_US,
@@ -148,6 +165,11 @@ void app_main(void)
     motion_set_hold_at_idle(false);
 
     ESP_ERROR_CHECK(rig_console_init(s_queue));
+    /* After the console: MQTT puts its commands in the queue through it.
+     * A network fault does not stop the rig: the console still works. */
+    esp_err_t werr = rig_net_init(&net);
+    if (werr != ESP_OK) ESP_LOGE(TAG, "network init failed (%s)", esp_err_to_name(werr));
+    memset(&net, 0, sizeof net);   /* rig_net keeps its own copy */
 
     xTaskCreate(dispatcher_task, "dispatcher", 6144, NULL, 6, NULL);
 
@@ -158,6 +180,6 @@ void app_main(void)
 
     ESP_LOGI(TAG, "test rig ready, unit %u. Commands: move <steps> <interval_us>, stop, "
                   "status, unit <1|2>, release, continue, mode <stealth|spread> "
-                  "(interval_us %u..%u)", (unsigned)unit, (unsigned)RAMP_MIN_CRUISE_US,
+                  "(interval_us %u..%u). Serial only: wifi, mqtt, net", (unsigned)unit, (unsigned)RAMP_MIN_CRUISE_US,
              (unsigned)RAMP_MAX_CRUISE_US);
 }
