@@ -52,7 +52,7 @@ pio run -e seeed_xiao_esp32c6_zigbee_test -t upload -t monitor
 # Gearbox test rig (FW_APP=rig; no Zigbee, no keypad; refer to RIG_GUIDE.md)
 pio run -e seeed_xiao_esp32c6_rig -t upload -t monitor
 
-# Host tests (position / ramp / keypad_logic / key_filter / trace_ring / ctl / rig_ctl / tmc2209 / rig_net — pure C, Unity)
+# Host tests (position / ramp / keypad_logic / key_filter / trace_ring / ctl / rig_ctl / tmc2209 / rig_net / skip_check — pure C, Unity)
 pio test -e native
 
 # Clean / erase flash (before re-provisioning in development)
@@ -97,7 +97,9 @@ The test rig firmware (`FW_APP=rig`) has these modules. Refer to
 | `tmc_uart` | `src/tmc_uart.c` | The single-wire UART to the TMC2209 (D10 TX through 1 kΩ, D0 RX). It checks the echo. | — |
 | `rig_limit` | `src/rig_limit.c` | The top limit switch on D3: a 1 ms read through `key_filter`. It puts each change at the front of the queue. `LIMIT_NORMALLY_OPEN` selects the NC or the NO contact. | — |
 | `rig_temp` | `src/rig_temp.c` | The DS18B20 on D1 (Espressif `onewire_bus` on RMT and `ds18b20`): a read each 2 s to the queue | — |
-| `rig_store` | `src/rig_store.c` | NVS of the rig (namespace `rig`): the installed unit and the network settings | — |
+| `skip_check` | `src/skip_check.c` | Pure: the AS5600 angle against the step count in a move (wraparound, turns, offset, tolerance) | `test/test_skip_check/` |
+| `rig_enc` | `src/rig_enc.c` | The AS5600 on I²C (D6, D2) and the 1 kHz sampler task. It gives each sample to `skip_check` and puts a loss at the front of the queue. | — |
+| `rig_store` | `src/rig_store.c` | NVS of the rig (namespace `rig`): the installed unit, the network settings, the tolerance of each unit and the run state | — |
 | `rig_net_cfg` | `src/rig_net_cfg.c` | Pure: the serial-only commands `wifi`, `mqtt` and `net`, and the settings text with no passwords | `test/test_rig_net/` |
 | `rig_net` | `src/rig_net.c` | Wi-Fi, SNTP and MQTT. It takes commands from `rig/cmd`. A publish task sends the records, so that the dispatcher never waits for the network. | — |
 | `rig_console` | `src/rig_console.c` | The serial console: it reads the command lines, handles the network commands, and writes the records (it does not block) | — |

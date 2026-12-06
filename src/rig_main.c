@@ -21,6 +21,7 @@
 #include "rf_switch.h"
 #include "rig_console.h"
 #include "rig_ctl.h"
+#include "rig_enc.h"
 #include "rig_event.h"
 #include "rig_limit.h"
 #include "rig_net.h"
@@ -40,13 +41,16 @@ static const char *TAG = "RIG";
 #define PIN_UART_TX  18     /* D10, through 1 kΩ to PDN_UART */
 #define PIN_UART_RX  0      /* D0, J9 pin 3, wired to PDN_UART */
 #define PIN_ONEWIRE  1      /* D1, J9 pin 4: DS18B20, 4.7 kΩ pull-up on the board */
-#define PIN_SCL      2      /* D2, J8 pin 2 (LED output, 150 Ω): AS5600 (ticket #34) */
+#define PIN_SCL      2      /* D2, J8 pin 2 (LED output, 150 Ω): AS5600 SCL */
 #define PIN_LIMIT    21     /* D3, J8 pin 3 (FN): KW11-2 to GND */
 /* bench1 has the KW11-2 on its NO contact (the owner accepted the risk on
  * 2026-12-06). A broken wire is then NOT found. The spec wiring is NC:
  * set this to false after the wire moves to NC. */
 #define LIMIT_NORMALLY_OPEN true
-#define PIN_SDA      16     /* D6, J9 pin 5: AS5600 (ticket #34) */
+#define PIN_SDA      16     /* D6, J9 pin 5: AS5600 SDA */
+/* +1 when the AS5600 angle increases with + steps (up). The bench check
+ * in RIG_GUIDE.md finds the sign. */
+#define ENC_SIGN     1
 #define PIN_RF_SW_EN 3      /* low = switch enabled */
 #define PIN_RF_ANT   14     /* low = ceramic, high = U.FL */
 
@@ -90,6 +94,11 @@ static const rig_ports_t PORTS = {
     .drv_read     = tmc_uart_read,
     .drv_hold     = motion_set_hold_at_idle,
     .save_unit    = rig_store_save_unit,
+    .save_tolerance = rig_store_save_tolerance,
+    .save_run     = rig_store_save_run,
+    .enc_arm      = rig_enc_arm,
+    .enc_disarm   = rig_enc_disarm,
+    .enc_read     = rig_enc_read,
 };
 
 /* The tick timer posts RIG_EVT_TICK. When the queue is full, the tick is
@@ -145,10 +154,15 @@ void app_main(void)
      * it cannot keep the unit. The rig does not erase NVS: the partition
      * also has the data of the blind firmware. */
     uint8_t unit = 0;
+    int32_t tol[RIG_UNIT_COUNT] = { 0 };
+    rig_run_t run = { 0 };
+    bool run_valid = false;
     static rig_net_cfg_t net;   /* all zero = no network when NVS does not open */
     esp_err_t nerr = rig_store_init();
     if (nerr == ESP_OK) {
         unit = rig_store_load_unit();
+        for (int i = 0; i < RIG_UNIT_COUNT; i++) tol[i] = rig_store_load_tolerance((uint8_t)(i + 1));
+        run_valid = rig_store_load_run(&run);
         rig_store_load_net(&net);
     } else {
         ESP_LOGE(TAG, "NVS init failed (%s)", esp_err_to_name(nerr));
@@ -161,6 +175,9 @@ void app_main(void)
         .max_interval_us = RAMP_MAX_CRUISE_US,
         .hard_cap        = HARD_CAP,
         .unit            = unit,
+        .tolerance       = { tol[0], tol[1] },
+        .run_valid       = run_valid,
+        .run             = run,
     };
     rig_init(&s_rig, &PORTS, &cfg);
     ESP_ERROR_CHECK(tmc_uart_init(PIN_UART_TX, PIN_UART_RX, TMC_BAUD));
@@ -174,6 +191,11 @@ void app_main(void)
     /* The limit adapter sends the state of the switch now, and each
      * change at the front of the queue. */
     ESP_ERROR_CHECK(rig_limit_init(PIN_LIMIT, LIMIT_NORMALLY_OPEN, s_queue));
+
+    /* A failed init does not stop the rig: the status shows no angle, and
+     * the interrupted-run check waits for an angle. */
+    esp_err_t eerr = rig_enc_init(PIN_SDA, PIN_SCL, ENC_SIGN, s_queue);
+    if (eerr != ESP_OK) ESP_LOGE(TAG, "AS5600 init failed (%s)", esp_err_to_name(eerr));
 
     /* A failed init does not stop the rig: with no temperature, rig_ctl
      * pauses after 10 s. */
@@ -195,7 +217,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_timer_start_periodic(tick, TICK_US));
 
     ESP_LOGI(TAG, "test rig ready, unit %u. Commands: move <steps> <interval_us>, stop, "
-                  "status, unit <1|2>, release, continue, mode <stealth|spread>, home, temp <pause_c> <resume_c> "
+                  "status, unit <1|2>, release, continue, mode <stealth|spread>, home, temp <pause_c> <resume_c>, tolerance <microsteps> "
                   "(interval_us %u..%u). Serial only: wifi, mqtt, net", (unsigned)unit, (unsigned)RAMP_MIN_CRUISE_US,
              (unsigned)RAMP_MAX_CRUISE_US);
 }

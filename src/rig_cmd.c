@@ -126,6 +126,13 @@ rig_parse_result_t rig_cmd_parse(const char *line, rig_cmd_t *out,
         *out = c;
         return RIG_PARSE_OK;
     }
+    if (strcmp(w[0], "tolerance") == 0) {
+        rig_cmd_t c = { .type = RIG_CMD_TOLERANCE };
+        if (n != 2 || !parse_i32(w[1], &c.steps))
+            return fail(err, "usage: tolerance <microsteps>");
+        *out = c;
+        return RIG_PARSE_OK;
+    }
     if (strcmp(w[0], "home") == 0) {
         if (n != 1) return fail(err, "usage: home");
         *out = (rig_cmd_t){ .type = RIG_CMD_HOME };
@@ -137,7 +144,7 @@ rig_parse_result_t rig_cmd_parse(const char *line, rig_cmd_t *out,
         snprintf(err, RIG_MSG_LEN, "%s: use the serial console for this command", w[0]);
         return RIG_PARSE_ERROR;
     }
-    snprintf(err, RIG_MSG_LEN, "unknown command '%.16s' (move, stop, status, unit, release, continue, mode, home, temp)", w[0]);
+    snprintf(err, RIG_MSG_LEN, "unknown command '%.16s' (move, stop, status, unit, release, continue, mode, home, temp, tolerance)", w[0]);
     return RIG_PARSE_ERROR;
 }
 

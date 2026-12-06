@@ -15,10 +15,10 @@ no Zigbee and no keypad. It uses the same `motion`, `ramp` and
 
 The rig firmware has the serial console, the driver UART (ticket #33),
 the unit selection, the hold rules, Wi-Fi and MQTT (ticket #36), and the
-top limit switch with the home step (ticket #35), and the temperature
-and driver-prewarning pauses (ticket #37). The encoder, the
-interrupted-run check (ticket #34) and the test profiles come in later
-tickets.
+top limit switch with the home step (ticket #35), the temperature and
+driver-prewarning pauses (ticket #37), and the AS5600 lost-step check
+with the interrupted-run check (ticket #34). The test profiles come in
+later tickets.
 
 The firmware writes the TMC2209 registers through UART and reads them
 back. After a move, the driver stays enabled at the hold current
@@ -174,6 +174,7 @@ shows what you type (`monitor_echo = yes`).
 | `continue` | Clear a driver fault. The firmware writes the registers again. |
 | `mode <stealth\|spread>` | Select StealthChop2 (the default, as on the blind) or SpreadCycle. The mode is not kept after a reset. |
 | `home` | Find the top limit switch, and set position 0. Refer to [The home step](#the-home-step). |
+| `tolerance <microsteps>` | Set the lost-step tolerance of the installed unit, 6 to 24 000. NVS keeps it. The default is 64. Refer to [Lost steps](#lost-steps). |
 | `temp <pause_c> <resume_c>` | Set the limits of the temperature pause, in °C, until the next reset. The default is `temp 65 55`. Refer to [The pause](#the-pause). |
 
 The ramp is the same as on the blind: the first step is at 500 µs, and
@@ -347,6 +348,71 @@ The move finished at its target, the driver held, and the rig rejected
 the next `move` with the cause. It continued at 27.9 °C. The `otpw`
 pause has host tests only.
 
+### Lost steps
+
+An AS5600 reads the angle of the spool tube (output). A diametric
+magnet (Ø4 mm, from the AS5600 kit) is in the end of the tube. The
+sensor is in bracket 2. One output revolution is 4096 counts and
+24 000 microsteps, so one count is 5.86 microsteps.
+
+During each move, a sampler reads the angle and the step count each
+1 ms. The first sample of the move sets the offset. When the angle and
+the steps differ by more than the tolerance, the rig stops the motor at
+the next step, with no ramp. The driver holds. The rig sends a
+`rig/<unit>/loss` record with the position, the move, the size of the
+loss and the angle. A loss sets `"home_required":true`, because the
+step count is then wrong.
+
+The tolerance is 64 microsteps (about 11 counts) for each unit until
+the baseline step (ticket #38) sets it. The status shows `angle`,
+`magnet` and `tolerance`.
+
+| `magnet` | Meaning |
+|---|---|
+| `ok` | The angle is correct |
+| `none` | The AS5600 finds no magnet: the gap is too large, or the magnet is not diametric |
+| `weak`, `strong` | The magnet is too far or too near |
+| `no_reply` | No I²C reply from the AS5600 |
+
+**CAUTION: Make sure that `magnet` is `ok` before a test.** With
+`none`, the angle does not follow the output, and each move stops with
+a false loss.
+
+`ENC_SIGN` in `src/rig_main.c` is +1: the angle increases with a move
+up. A bench check on 2026-12-06 confirmed it.
+
+### The interrupted-run check
+
+NVS keeps the state of the last move: "moving" at the start, and the
+position and the angle at the end. At boot, when the first angle is
+available:
+
+- If a move did not end (a power loss or a reset in a move), the rig
+  sends the event `interrupted_run`. A home step is necessary.
+- If the angle changed by more than the tolerance while the rig was
+  off, the rig sends `interrupted_run`. A home step is necessary.
+- If not, the rig sends `run_restored` and uses the position from NVS.
+  A home step is not necessary.
+
+The rig restores a position only after a home step. A unit change, a
+loss, or an end of a move with no good angle stores the position as
+not known.
+
+### Bench check of the AS5600
+
+1. Send `status`. Make sure that `"magnet":"ok"`.
+2. Send `move 6000 300`. The angle increases by about 1024 counts.
+3. Send `move -6000 300`. The angle goes back.
+4. Send long moves at the speeds of the next test. Make sure that no
+   move stops with a false loss.
+
+**Bench result, 2026-12-06 (`bench1`).** With the magnet held by hand
+against the chip, `magnet` was `ok`. A move with the magnet held still
+stopped after 73 microsteps with a loss of −66. In the rig, the magnet
+was 1.5 mm from the chip and the status showed `none`: the angle moved
+only 55 % of the real turn. The spool tube nose was made 0.75 mm longer
+(about 0.75 mm gap). Do the check again after the new tube is printed.
+
 ## Network (Wi-Fi and MQTT)
 
 The rig takes commands from MQTT and sends its records to the Mosquitto
@@ -481,9 +547,10 @@ in them.
 
 | Topic | When | Fields |
 |---|---|---|
-| `rig/status` | At each change of state, and for `status` | `state`, `position`, `unit`, `motor`, `driver`, `enabled`, `mode`, `home_required`, `drv_status`, `sg_result`, `limit`, `limit_fault`, `homing`, `temp_c`, `paused` |
+| `rig/status` | At each change of state, and for `status` | `state`, `position`, `unit`, `motor`, `driver`, `enabled`, `mode`, `home_required`, `drv_status`, `sg_result`, `limit`, `limit_fault`, `homing`, `temp_c`, `paused`, `angle`, `magnet`, `tolerance` |
 | `rig/<unit>/move` | At the end of each move | `from`, `target`, `end`, `interval_us`, `completed`, `temp_c` |
-| `rig/<unit>/event` | `driver_ready`, `driver_down`, `driver_fault`, `limit_fault`, `home_done`, `home_failed`, `pause`, `resume` | `event`, `drv_status`, `text` |
+| `rig/<unit>/event` | `driver_ready`, `driver_down`, `driver_fault`, `limit_fault`, `home_done`, `home_failed`, `pause`, `resume`, `interrupted_run`, `run_restored` | `event`, `drv_status`, `text` |
+| `rig/<unit>/loss` | At a lost step | `position`, `from`, `target`, `interval_us`, `loss`, `angle`, `tolerance` |
 | `rig/reply` | The answer to a command | `ok`, `text` |
 
 An example session:
@@ -492,7 +559,7 @@ An example session:
 unit 1
 rig/1/event {"event":"driver_ready","drv_status":"0x00000000","text":""}
 rig/reply {"ok":true,"text":"unit: 1 (17HS4401, IRUN 31), driver ready, a home step is required"}
-rig/status {"state":"idle","position":0,"unit":1,"motor":"17HS4401","driver":"ready","enabled":false,"mode":"stealth","home_required":true,"drv_status":"0x00000000","sg_result":0,"limit":"closed","limit_fault":false,"homing":false,"temp_c":26.0,"paused":false}
+rig/status {"state":"idle","position":0,"unit":1,"motor":"17HS4401","driver":"ready","enabled":false,"mode":"stealth","home_required":true,"drv_status":"0x00000000","sg_result":0,"limit":"closed","limit_fault":false,"homing":false,"temp_c":26.0,"paused":false,"angle":1205,"magnet":"ok","tolerance":64}
 move 24000 150
 rig/status {"state":"moving","position":0,...}
 rig/1/move {"from":0,"target":24000,"end":24000,"interval_us":150,"completed":true}

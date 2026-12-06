@@ -11,7 +11,7 @@
 
 typedef enum {
     F_MOTION_START, F_MOTION_STOP, F_MOTION_HALT, F_PUBLISH, F_DRV_WRITE, F_DRV_HOLD,
-    F_SAVE_UNIT,
+    F_SAVE_UNIT, F_SAVE_TOL, F_SAVE_RUN, F_ENC_ARM, F_ENC_DISARM,
     F__COUNT
 } fcall_t;
 
@@ -26,7 +26,9 @@ typedef struct {
     uint8_t      reg;            /* F_DRV_WRITE */
     uint32_t     value;          /* F_DRV_WRITE */
     bool         hold;           /* F_DRV_HOLD */
-    uint8_t      unit;           /* F_SAVE_UNIT */
+    uint8_t      unit;           /* F_SAVE_UNIT, F_SAVE_TOL */
+    int32_t      tol;            /* F_SAVE_TOL, F_ENC_ARM */
+    rig_run_t    run;            /* F_SAVE_RUN */
 } frec_t;
 
 static struct {
@@ -43,6 +45,9 @@ static struct {
     uint32_t  gconf_xor;      /* changes the GCONF value that a read returns */
     rig_err_t save_err;       /* what save_unit() returns */
     bool      hold;           /* the last drv_hold() value */
+    bool      enc_ok;         /* what enc_read() returns */
+    uint16_t  enc_raw;
+    rig_magnet_t enc_mag;
 } F;
 
 static inline frec_t *f_add(fcall_t w)
@@ -147,6 +152,31 @@ static rig_err_t p_save_unit(uint8_t unit)
     return F.save_err;
 }
 
+static rig_err_t p_save_tolerance(uint8_t unit, int32_t tol)
+{
+    frec_t *r = f_add(F_SAVE_TOL);
+    r->unit = unit;
+    r->tol = tol;
+    return F.save_err;
+}
+
+static rig_err_t p_save_run(const rig_run_t *run)
+{
+    f_add(F_SAVE_RUN)->run = *run;
+    return RIG_OK;
+}
+
+static void p_enc_arm(int32_t tol) { f_add(F_ENC_ARM)->tol = tol; }
+
+static void p_enc_disarm(void) { f_add(F_ENC_DISARM); }
+
+static bool p_enc_read(uint16_t *raw, rig_magnet_t *mag)
+{
+    *raw = F.enc_raw;
+    *mag = F.enc_mag;
+    return F.enc_ok;
+}
+
 static const rig_ports_t FAKE_PORTS = {
     .motion_start = p_motion_start,
     .motion_stop  = p_motion_stop,
@@ -157,6 +187,11 @@ static const rig_ports_t FAKE_PORTS = {
     .drv_read     = p_drv_read,
     .drv_hold     = p_drv_hold,
     .save_unit    = p_save_unit,
+    .save_tolerance = p_save_tolerance,
+    .save_run     = p_save_run,
+    .enc_arm      = p_enc_arm,
+    .enc_disarm   = p_enc_disarm,
+    .enc_read     = p_enc_read,
 };
 
 /* The last value written to a register, or 0xDEADBEEF. */
@@ -182,6 +217,9 @@ static inline void fake_reset(void)
 {
     memset(&F, 0, sizeof F);
     F.publish_ok = true;
+    F.enc_ok  = true;
+    F.enc_raw = 1000;
+    F.enc_mag = RIG_MAG_OK;
     F.regs[TMC_REG_CHOPCONF] = 0x10010053u | TMC_CHOPCONF_VSENSE;   /* a module value */
     F.regs[TMC_REG_GSTAT] = TMC_GSTAT_RESET;   /* as after a power-on */
 }

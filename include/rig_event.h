@@ -21,13 +21,15 @@ typedef enum {
     RIG_CMD_MODE,     /* mode <stealth|spread> */
     RIG_CMD_HOME,     /* home: find the top limit switch, and set position 0 */
     RIG_CMD_TEMP,     /* temp <pause_c> <resume_c>: the limits until the next reset */
+    RIG_CMD_TOLERANCE,/* tolerance <microsteps>: the loss limit of the unit (NVS) */
 } rig_cmd_type_t;
 
 /* A command that the parser accepted. The parser checks only the syntax.
  * rig_ctl checks the ranges. */
 typedef struct {
     rig_cmd_type_t type;
-    int32_t  steps;        /* MOVE: signed relative distance in microsteps */
+    int32_t  steps;        /* MOVE: signed relative distance in microsteps;
+                              TOLERANCE: the tolerance in microsteps */
     uint32_t interval_us;  /* MOVE: the step interval at cruise */
     uint8_t  unit;         /* UNIT: the number that the operator typed (1..9) */
     bool     spread;       /* MODE: true = SpreadCycle, false = StealthChop2 */
@@ -42,6 +44,7 @@ typedef enum {
     RIG_EVT_TICK,         /* each second: examine the driver */
     RIG_EVT_LIMIT,        /* .limit: the top limit switch changed (and once at boot) */
     RIG_EVT_TEMP,         /* .temp: a DS18B20 read, about each 2 s */
+    RIG_EVT_LOSS,         /* .loss: the sampler found a lost step (once for each move) */
 } rig_event_type_t;
 
 typedef struct {
@@ -60,6 +63,11 @@ typedef struct {
             bool    valid;      /* false = the read failed */
             int16_t c10;        /* the motor case temperature, in 0.1 °C */
         } temp;
+        struct {
+            int32_t  diff;      /* microsteps: + = the output is ahead, - = behind */
+            int32_t  steps;     /* the step count at the sample */
+            uint16_t raw;       /* the AS5600 angle at the sample, 0..4095 */
+        } loss;
     };
 } rig_event_t;
 

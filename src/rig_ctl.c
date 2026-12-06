@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "skip_check.h"
 #include "tmc2209.h"
 
 /* QoS and retain for each topic (refer to the MQTT topics in the spec). */
@@ -15,6 +16,7 @@
 #define QOS_EVENT  1
 #define QOS_STATUS 1
 #define QOS_REPLY  1
+#define QOS_LOSS   1
 
 /* IRUN for each unit (spec, "Driver settings"). Vref is 1.92 V. */
 static const rig_unit_t UNITS[RIG_UNIT_COUNT] = {
@@ -47,6 +49,12 @@ static void publish_event(rig_t *r, const char *name, const char *text)
     (void)r->io->publish(&rec, QOS_EVENT, false);
 }
 
+/* The tolerance of the installed unit, in microsteps. */
+static int32_t cur_tol(const rig_t *r)
+{
+    return (r->unit >= 1 && r->unit <= RIG_UNIT_COUNT) ? r->tol[r->unit - 1] : RIG_TOL_DEFAULT;
+}
+
 static void publish_status(rig_t *r)
 {
     int32_t pos = (r->state == RIG_STATE_MOVING) ? r->io->motion_steps() : r->pos;
@@ -63,7 +71,16 @@ static void publish_status(rig_t *r)
                                      .homing = r->home != RIG_HOME_NONE,
                                      .temp_valid = r->temp_valid,
                                      .temp_c10 = r->temp_c10,
-                                     .paused = r->paused } };
+                                     .paused = r->paused,
+                                     .angle = -1,
+                                     .magnet = RIG_MAG_NO_REPLY,
+                                     .tolerance = cur_tol(r) } };
+    uint16_t raw;
+    rig_magnet_t mag;
+    if (r->io->enc_read(&raw, &mag)) {
+        rec.status.angle  = (int16_t)raw;
+        rec.status.magnet = mag;
+    }
     snprintf(rec.status.motor, sizeof rec.status.motor, "%s", u ? u->motor : "");
     (void)r->io->publish(&rec, QOS_STATUS, true);
 }
@@ -316,6 +333,20 @@ static void temp_tick(rig_t *r)
 
 /* ---------------------------------------------------------------- commands */
 
+/* Store the run state for the interrupted-run check at the next boot. At
+ * the end of a move, the position counts only with a good angle. */
+static void save_run_state(rig_t *r, bool moving)
+{
+    rig_run_t run = { .moving = moving, .homed = !r->home_required, .pos = r->pos };
+    if (!moving) {
+        uint16_t raw;
+        rig_magnet_t mag;
+        if (r->io->enc_read(&raw, &mag) && mag == RIG_MAG_OK) run.raw = raw;
+        else run.homed = false;
+    }
+    (void)r->io->save_run(&run);   /* a failed save: the next boot requires a home step */
+}
+
 /* Start a move from the current position. The caller checked the state,
  * the driver and the range. */
 static rig_err_t begin_move(rig_t *r, int32_t target, uint32_t interval_us)
@@ -327,6 +358,10 @@ static rig_err_t begin_move(rig_t *r, int32_t target, uint32_t interval_us)
                               .accel_steps = r->cfg.accel_steps };
     rig_err_t err = r->io->motion_start(r->pos, target, &prof, r->cfg.hard_cap);
     if (err != RIG_OK) return err;
+    r->io->enc_arm(cur_tol(r));
+    r->loss_seen    = false;
+    r->boot_checked = true;   /* a move replaces the stored run state */
+    save_run_state(r, true);
     r->enabled          = true;
     r->state            = RIG_STATE_MOVING;
     r->move_from        = r->pos;
@@ -446,6 +481,7 @@ static void handle_unit(rig_t *r, uint8_t unit)
     }
     r->unit = unit;
     r->home_required = true;
+    save_run_state(r, false);   /* the stored position is not valid for the new unit */
     /* The new IRUN goes to the driver now. A fault stays until `continue`. */
     if (r->drv != RIG_DRV_FAULT) (void)bring_up(r);
     snprintf(msg, sizeof msg, "unit: %u (%s, IRUN %u), driver %s, a home step is required",
@@ -679,6 +715,7 @@ static void handle_motion_done(rig_t *r, int32_t steps, bool completed)
     /* Only a move that rig_ctl started can end. Ignore an item that
      * comes when no move is in progress. */
     if (r->state != RIG_STATE_MOVING) return;
+    r->io->enc_disarm();
     r->pos   = steps;
     r->state = RIG_STATE_IDLE;
     /* drv_hold(false) during the move (a fault) disabled the driver at the
@@ -692,6 +729,84 @@ static void handle_motion_done(rig_t *r, int32_t steps, bool completed)
                                    .temp_c10 = r->temp_c10 } };
     (void)r->io->publish(&rec, QOS_MOVE, false);
     if (r->home != RIG_HOME_NONE) home_next(r);
+    if (r->state == RIG_STATE_IDLE) save_run_state(r, false);
+    publish_status(r);
+}
+
+/* ------------------------------------------------------------ lost steps */
+
+static void handle_loss(rig_t *r, int32_t diff, int32_t steps, uint16_t raw)
+{
+    if (r->state != RIG_STATE_MOVING || r->loss_seen) return;
+    r->loss_seen = true;
+    halt_move(r);                    /* stop at once and hold */
+    r->home_required = true;         /* the step count is wrong by the loss */
+    if (r->home != RIG_HOME_NONE) r->home_abort = true;
+    rig_record_t rec = { .topic = RIG_TOPIC_LOSS, .unit = r->unit,
+                         .loss = { .position = steps, .from = r->move_from,
+                                   .target = r->move_target,
+                                   .interval_us = r->move_interval_us,
+                                   .loss = diff, .angle = raw,
+                                   .tolerance = cur_tol(r) } };
+    (void)r->io->publish(&rec, QOS_LOSS, false);
+    publish_status(r);
+}
+
+static void handle_tolerance(rig_t *r, int32_t tol)
+{
+    char msg[RIG_MSG_LEN];
+    if (r->unit == 0) {
+        reply(r, false, "tolerance: no unit, send unit 1 or unit 2");
+        return;
+    }
+    if (tol < RIG_TOL_MIN || tol > RIG_TOL_MAX) {
+        snprintf(msg, sizeof msg, "tolerance: %d..%d microsteps", RIG_TOL_MIN, RIG_TOL_MAX);
+        reply(r, false, msg);
+        return;
+    }
+    rig_err_t err = r->io->save_tolerance(r->unit, tol);
+    if (err != RIG_OK) {
+        snprintf(msg, sizeof msg, "tolerance: NVS save failed (0x%x), no change", (unsigned)err);
+        reply(r, false, msg);
+        return;
+    }
+    r->tol[r->unit - 1] = tol;
+    snprintf(msg, sizeof msg, "tolerance: %ld microsteps for unit %u (from the next move)",
+             (long)tol, (unsigned)r->unit);
+    reply(r, true, msg);
+    publish_status(r);
+}
+
+/* At boot: compare the angle with the run state in NVS, when the first
+ * angle is available. */
+static void boot_check(rig_t *r)
+{
+    char msg[RIG_MSG_LEN];
+    if (r->boot_checked) return;
+    if (!r->run_valid || !r->run.homed) {
+        r->boot_checked = true;      /* no known position: a home step is required */
+        return;
+    }
+    if (r->run.moving) {
+        r->boot_checked = true;
+        publish_event(r, "interrupted_run", "a move did not end (power loss or reset)");
+        return;
+    }
+    uint16_t raw;
+    rig_magnet_t mag;
+    if (!r->io->enc_read(&raw, &mag) || mag != RIG_MAG_OK) return;   /* try at the next tick */
+    r->boot_checked = true;
+    int32_t moved = skip_counts_to_steps(skip_wrap_delta(r->run.raw, raw));
+    if ((moved < 0 ? -moved : moved) > cur_tol(r)) {
+        snprintf(msg, sizeof msg, "the output turned %ld microsteps while off",
+                 (long)moved);
+        publish_event(r, "interrupted_run", msg);
+        return;
+    }
+    r->pos = r->run.pos;
+    r->home_required = false;
+    snprintf(msg, sizeof msg, "position %ld from NVS, the angle agrees", (long)r->pos);
+    publish_event(r, "run_restored", msg);
     publish_status(r);
 }
 
@@ -706,6 +821,10 @@ void rig_init(rig_t *r, const rig_ports_t *io, const rig_config_t *cfg)
     /* The position after a boot is not known. The home step sets it. The
      * limit adapter sends the state of the switch after the boot. */
     r->home_required = true;
+    for (int i = 0; i < RIG_UNIT_COUNT; i++)
+        r->tol[i] = cfg->tolerance[i] > 0 ? cfg->tolerance[i] : RIG_TOL_DEFAULT;
+    r->run_valid     = cfg->run_valid;
+    r->run           = cfg->run;
     r->pause_c10     = RIG_TEMP_PAUSE_C10;
     r->resume_c10    = RIG_TEMP_RESUME_C10;
     snprintf(r->drv_msg, sizeof r->drv_msg, "%s",
@@ -728,6 +847,9 @@ void rig_handle(rig_t *r, const rig_event_t *ev)
         case RIG_CMD_TEMP:
             handle_temp_cmd(r, ev->cmd.pause_c, ev->cmd.resume_c);
             break;
+        case RIG_CMD_TOLERANCE:
+            handle_tolerance(r, ev->cmd.steps);
+            break;
         }
         break;
     case RIG_EVT_BAD_CMD:
@@ -739,9 +861,13 @@ void rig_handle(rig_t *r, const rig_event_t *ev)
     case RIG_EVT_TICK:
         handle_tick(r);
         temp_tick(r);
+        boot_check(r);
         break;
     case RIG_EVT_TEMP:
         handle_temp(r, ev->temp.valid, ev->temp.c10);
+        break;
+    case RIG_EVT_LOSS:
+        handle_loss(r, ev->loss.diff, ev->loss.steps, ev->loss.raw);
         break;
     case RIG_EVT_LIMIT:
         handle_limit(r, ev->limit.open);

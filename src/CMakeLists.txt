@@ -33,6 +33,8 @@ elseif(FW_APP STREQUAL "rig")
         "rig_ctl.c"
         "rig_limit.c"
         "rig_temp.c"
+        "rig_enc.c"
+        "skip_check.c"
         "rig_cmd.c"
         "rig_record.c"
         "rig_console.c"
@@ -43,7 +45,7 @@ elseif(FW_APP STREQUAL "rig")
         "rig_net.c"
     )
     set(APP_REQUIRES esp_driver_usb_serial_jtag esp_driver_uart vfs
-        esp_wifi esp_netif lwip mqtt espressif__onewire_bus espressif__ds18b20)
+        esp_driver_i2c esp_wifi esp_netif lwip mqtt espressif__onewire_bus espressif__ds18b20)
 else()
     message(FATAL_ERROR "Unknown FW_APP '${FW_APP}' (expected: blind, rig)")
 endif()

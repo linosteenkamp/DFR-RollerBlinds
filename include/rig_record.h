@@ -23,6 +23,15 @@ typedef enum {
     RIG_DRV_FAULT,   /* a driver fault disabled the driver; `continue` clears it */
 } rig_drv_t;
 
+/* The state of the AS5600 magnet (the STATUS register). */
+typedef enum {
+    RIG_MAG_NO_REPLY,  /* no I²C reply */
+    RIG_MAG_NONE,      /* MD = 0: no magnet */
+    RIG_MAG_WEAK,      /* ML = 1: too far */
+    RIG_MAG_STRONG,    /* MH = 1: too near */
+    RIG_MAG_OK,
+} rig_magnet_t;
+
 /* One topic for each record type. The topics of a unit have the unit
  * number in them, for example rig/1/move. */
 typedef enum {
@@ -30,6 +39,7 @@ typedef enum {
     RIG_TOPIC_EVENT,   /* rig/<unit>/event: each fault or restart */
     RIG_TOPIC_STATUS,  /* rig/status: each change of state, and `status` */
     RIG_TOPIC_REPLY,   /* rig/reply: the answer to a command */
+    RIG_TOPIC_LOSS,    /* rig/<unit>/loss: a lost step */
 } rig_topic_t;
 
 #define RIG_NAME_LEN 24
@@ -63,7 +73,19 @@ typedef struct {
             bool        temp_valid;     /* false = no temperature: JSON null */
             int16_t     temp_c10;       /* the motor case, in 0.1 °C */
             bool        paused;         /* temperature or otpw: no new move */
+            int16_t     angle;          /* the AS5600 angle 0..4095; -1 = no reading */
+            rig_magnet_t magnet;
+            int32_t     tolerance;      /* the loss limit, in microsteps */
         } status;
+        struct {
+            int32_t  position;     /* the step count at the loss */
+            int32_t  from;         /* the move */
+            int32_t  target;
+            uint32_t interval_us;
+            int32_t  loss;         /* microsteps: + = ahead, - = behind */
+            uint16_t angle;        /* the AS5600 angle at the loss */
+            int32_t  tolerance;
+        } loss;
         struct {
             char     name[RIG_NAME_LEN];   /* for example "driver_fault" */
             uint32_t drv_status;
@@ -82,6 +104,9 @@ int rig_record_topic(const rig_record_t *rec, char *buf, size_t len);
 
 /* The driver state text, for example "ready". */
 const char *rig_drv_name(rig_drv_t drv);
+
+/* The magnet text, for example "ok". */
+const char *rig_magnet_name(rig_magnet_t m);
 
 /* The state text, for example "idle". */
 const char *rig_state_name(rig_state_t state);

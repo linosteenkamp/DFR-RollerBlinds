@@ -16,6 +16,15 @@
 #include "rig_event.h"
 #include "rig_record.h"
 
+/* The state of the last move, in NVS, for the interrupted-run check at
+ * boot. */
+typedef struct {
+    bool     moving;   /* a move started and did not end */
+    bool     homed;    /* the position was known (no home step required) */
+    int32_t  pos;      /* the position at the end of the move */
+    uint16_t raw;      /* the AS5600 angle at the end of the move */
+} rig_run_t;
+
 typedef int rig_err_t;   /* 0 = OK; carries esp_err_t values unchanged */
 #define RIG_OK 0
 
@@ -38,6 +47,14 @@ typedef struct {
     void (*drv_hold)(bool hold);
     /* storage */
     rig_err_t (*save_unit)(uint8_t unit);
+    rig_err_t (*save_tolerance)(uint8_t unit, int32_t tolerance);
+    rig_err_t (*save_run)(const rig_run_t *run);
+    /* encoder: the AS5600 sampler. enc_arm starts the lost-step check at
+     * its next sample (the offset is set there). enc_disarm stops it.
+     * enc_read gives the last angle; false = no reading. None blocks. */
+    void (*enc_arm)(int32_t tolerance);
+    void (*enc_disarm)(void);
+    bool (*enc_read)(uint16_t *raw, rig_magnet_t *magnet);
 } rig_ports_t;
 
 typedef struct {
@@ -47,6 +64,9 @@ typedef struct {
     uint32_t max_interval_us;  /* the slowest interval that `move` accepts */
     int32_t  hard_cap;         /* the longest move that `move` accepts */
     uint8_t  unit;             /* the installed unit from NVS; 0 = not set */
+    int32_t  tolerance[2];     /* from NVS, for each unit; 0 = RIG_TOL_DEFAULT */
+    bool     run_valid;        /* NVS has a run state */
+    rig_run_t run;             /* the run state from NVS */
 } rig_config_t;
 
 /* The driver settings of the test rig (spec, "Driver settings"). */
@@ -73,6 +93,12 @@ typedef struct {
 #define RIG_TEMP_TIMEOUT_S   10    /* no valid read for this time: pause */
 #define RIG_TEMP_LIMIT_MIN_C 0     /* the range that `temp` accepts */
 #define RIG_TEMP_LIMIT_MAX_C 100
+
+/* The lost-step check (spec, "Lost-step detection"). The baseline step
+ * (ticket #38) sets the tolerance later. */
+#define RIG_TOL_DEFAULT  64      /* microsteps, about 11 counts */
+#define RIG_TOL_MIN      6       /* one count */
+#define RIG_TOL_MAX      24000   /* one output revolution */
 
 typedef enum {
     RIG_HOME_NONE,      /* no home step */
@@ -119,6 +145,12 @@ typedef struct {
     bool         otpw;         /* the last DRV_STATUS had otpw */
     bool         paused;       /* hot, otpw or no temperature: no new move */
     char         pause_why[RIG_MSG_LEN];
+    /* the lost-step check */
+    int32_t      tol[2];       /* for each unit, in microsteps */
+    bool         loss_seen;    /* the current move had a loss */
+    bool         boot_checked; /* the interrupted-run check is done */
+    bool         run_valid;    /* from the config, for the boot check */
+    rig_run_t    run;
 } rig_t;
 
 /* The motor and IRUN of a unit (1-based), or NULL for a unit that is not

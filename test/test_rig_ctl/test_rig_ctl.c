@@ -3,6 +3,7 @@
 #include "../../src/rig_cmd.c"
 #include "../../src/rig_record.c"
 #include "../../src/tmc2209.c"
+#include "../../src/skip_check.c"
 #include "../../src/rig_ctl.c"
 #include "fake_rig_ports.h"
 
@@ -344,17 +345,20 @@ static void test_motion_done_publishes_move_then_idle_status(void)
     done(1000, true);
     TEST_ASSERT_EQUAL(RIG_STATE_IDLE, R.state);
     TEST_ASSERT_EQUAL(2, f_count(F_PUBLISH));
-    TEST_ASSERT_EQUAL(RIG_TOPIC_MOVE, F.rec[0].rec.topic);
-    TEST_ASSERT_EQUAL_UINT8(0, F.rec[0].qos);
-    TEST_ASSERT_FALSE(F.rec[0].retain);
-    TEST_ASSERT_EQUAL_INT32(0, F.rec[0].rec.move.from);
-    TEST_ASSERT_EQUAL_INT32(1000, F.rec[0].rec.move.target);
-    TEST_ASSERT_EQUAL_INT32(1000, F.rec[0].rec.move.end);
-    TEST_ASSERT_EQUAL_UINT32(150, F.rec[0].rec.move.interval_us);
-    TEST_ASSERT_TRUE(F.rec[0].rec.move.completed);
-    TEST_ASSERT_EQUAL(RIG_TOPIC_STATUS, F.rec[1].rec.topic);
-    TEST_ASSERT_EQUAL(RIG_STATE_IDLE, F.rec[1].rec.status.state);
-    TEST_ASSERT_EQUAL_INT32(1000, F.rec[1].rec.status.position);
+    const int m = f_first_index(F_PUBLISH);   /* the move record, then the status */
+    TEST_ASSERT_EQUAL(1, f_count(F_ENC_DISARM));
+    TEST_ASSERT_EQUAL(RIG_TOPIC_MOVE, F.rec[m].rec.topic);
+    TEST_ASSERT_EQUAL_UINT8(0, F.rec[m].qos);
+    TEST_ASSERT_FALSE(F.rec[m].retain);
+    TEST_ASSERT_EQUAL_INT32(0, F.rec[m].rec.move.from);
+    TEST_ASSERT_EQUAL_INT32(1000, F.rec[m].rec.move.target);
+    TEST_ASSERT_EQUAL_INT32(1000, F.rec[m].rec.move.end);
+    TEST_ASSERT_EQUAL_UINT32(150, F.rec[m].rec.move.interval_us);
+    TEST_ASSERT_TRUE(F.rec[m].rec.move.completed);
+    const frec_t *st = f_last_topic(RIG_TOPIC_STATUS);   /* after the move record */
+    TEST_ASSERT_TRUE(st > &F.rec[m]);
+    TEST_ASSERT_EQUAL(RIG_STATE_IDLE, st->rec.status.state);
+    TEST_ASSERT_EQUAL_INT32(1000, st->rec.status.position);
 }
 
 static void test_next_move_starts_from_the_final_position(void)
@@ -1040,14 +1044,16 @@ static void test_record_status_json(void)
                                    .home_required = true,
                                    .drv_status = 0x80000000u, .sg_result = 42,
                                    .temp_valid = true, .temp_c10 = 234,
-                                   .paused = true } };
+                                   .paused = true, .angle = 3071,
+                                   .magnet = RIG_MAG_OK, .tolerance = 64 } };
     TEST_ASSERT_TRUE(rig_record_json(&r, J, sizeof J) > 0);
     TEST_ASSERT_EQUAL_STRING(
         "{\"state\":\"moving\",\"position\":6123,\"unit\":1,\"motor\":\"17HS4401\","
         "\"driver\":\"ready\",\"enabled\":true,\"mode\":\"stealth\","
         "\"home_required\":true,\"drv_status\":\"0x80000000\",\"sg_result\":42,"
         "\"limit\":\"closed\",\"limit_fault\":false,\"homing\":false,"
-        "\"temp_c\":23.4,\"paused\":true}", J);
+        "\"temp_c\":23.4,\"paused\":true,\"angle\":3071,\"magnet\":\"ok\","
+        "\"tolerance\":64}", J);
 }
 
 static void test_record_reply_json_escapes_the_text(void)
@@ -1441,6 +1447,249 @@ static void test_temp_command_applies_at_once(void)
     TEST_ASSERT_TRUE(R.paused);
 }
 
+/* ===================== the lost-step check (#34) ===================== */
+
+static void loss(int32_t diff, int32_t steps)
+{
+    rig_event_t e = { .type = RIG_EVT_LOSS, .loss = { .diff = diff, .steps = steps, .raw = 77 } };
+    rig_handle(&R, &e);
+}
+
+static void cmd_tolerance(int32_t tol)
+{
+    rig_event_t e = { .type = RIG_EVT_CMD, .cmd = { .type = RIG_CMD_TOLERANCE, .steps = tol } };
+    rig_handle(&R, &e);
+}
+
+/* Boot with a run state in NVS, then give the first tick. */
+static void boot_with_run(bool moving, bool homed, int32_t pos, uint16_t raw)
+{
+    fake_reset();
+    rig_config_t c = CFG;
+    c.run_valid = true;
+    c.run = (rig_run_t){ .moving = moving, .homed = homed, .pos = pos, .raw = raw };
+    rig_init(&R, &FAKE_PORTS, &c);
+}
+
+static void test_parse_tolerance(void)
+{
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("tolerance 40"));
+    TEST_ASSERT_EQUAL(RIG_CMD_TOLERANCE, P.type);
+    TEST_ASSERT_EQUAL_INT32(40, P.steps);
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("tolerance"));
+    TEST_ASSERT_EQUAL_STRING("usage: tolerance <microsteps>", ERR);
+}
+
+static void test_a_move_arms_the_check_and_the_end_disarms_it(void)
+{
+    boot();
+    cmd_move(24000, 300);
+    TEST_ASSERT_EQUAL(1, f_count(F_ENC_ARM));
+    TEST_ASSERT_EQUAL_INT32(RIG_TOL_DEFAULT, f_last(F_ENC_ARM)->tol);
+    done(24000, true);
+    TEST_ASSERT_EQUAL(1, f_count(F_ENC_DISARM));
+}
+
+static void test_a_loss_halts_holds_and_records(void)
+{
+    boot();
+    R.home_required = false;
+    cmd_move(24000, 150);
+    F.n = 0;
+    loss(-133, 9000);
+    TEST_ASSERT_EQUAL(1, f_count(F_MOTION_HALT));
+    TEST_ASSERT_EQUAL(0, f_count(F_DRV_HOLD));        /* the driver holds */
+    const frec_t *l = f_last_topic(RIG_TOPIC_LOSS);
+    TEST_ASSERT_NOT_NULL(l);
+    TEST_ASSERT_EQUAL_UINT8(1, l->qos);
+    TEST_ASSERT_EQUAL_INT32(-133, l->rec.loss.loss);
+    TEST_ASSERT_EQUAL_INT32(9000, l->rec.loss.position);
+    TEST_ASSERT_EQUAL_INT32(24000, l->rec.loss.target);
+    TEST_ASSERT_EQUAL_UINT32(150, l->rec.loss.interval_us);
+    TEST_ASSERT_EQUAL_UINT16(77, l->rec.loss.angle);
+    TEST_ASSERT_TRUE(R.home_required);
+    loss(-400, 9001);                                 /* one record for each move */
+    TEST_ASSERT_EQUAL(1, f_count_topic(RIG_TOPIC_LOSS));
+    done(9010, false);
+    TEST_ASSERT_TRUE(R.enabled);
+}
+
+static void test_a_loss_at_idle_is_ignored(void)
+{
+    boot();
+    loss(-400, 0);
+    TEST_ASSERT_EQUAL(0, f_count_topic(RIG_TOPIC_LOSS));
+    TEST_ASSERT_EQUAL(0, f_count(F_MOTION_HALT));
+}
+
+static void test_a_loss_ends_the_home_step(void)
+{
+    boot();
+    limit(false);
+    cmd(RIG_CMD_HOME);
+    loss(-400, 5000);
+    done(5001, false);
+    TEST_ASSERT_NOT_NULL(f_last_event("home_failed"));
+    TEST_ASSERT_TRUE(R.home_required);
+}
+
+static void test_tolerance_command_saves_and_arms_the_next_move(void)
+{
+    boot();
+    cmd_tolerance(40);
+    assert_reply(true, "40 microsteps");
+    TEST_ASSERT_EQUAL_UINT8(1, f_last(F_SAVE_TOL)->unit);
+    TEST_ASSERT_EQUAL_INT32(40, f_last(F_SAVE_TOL)->tol);
+    TEST_ASSERT_EQUAL_INT32(40, f_last_topic(RIG_TOPIC_STATUS)->rec.status.tolerance);
+    cmd_move(100, 300);
+    TEST_ASSERT_EQUAL_INT32(40, f_last(F_ENC_ARM)->tol);
+}
+
+static void test_tolerance_command_rejects_bad_values(void)
+{
+    boot();
+    cmd_tolerance(RIG_TOL_MIN - 1);
+    assert_rejected();
+    cmd_tolerance(RIG_TOL_MAX + 1);
+    assert_rejected();
+    F.save_err = 0x1105;
+    cmd_tolerance(50);
+    assert_reply(false, "NVS");
+    TEST_ASSERT_EQUAL_INT32(RIG_TOL_DEFAULT, R.tol[0]);
+    boot_unit(0);
+    cmd_tolerance(50);
+    assert_reply(false, "no unit");
+}
+
+static void test_each_unit_has_its_tolerance(void)
+{
+    fake_reset();
+    rig_config_t c = CFG;
+    c.tolerance[0] = 30;
+    c.tolerance[1] = 90;
+    rig_init(&R, &FAKE_PORTS, &c);
+    tick();
+    cmd_move(100, 300);
+    TEST_ASSERT_EQUAL_INT32(30, f_last(F_ENC_ARM)->tol);
+    done(100, true);
+    cmd_unit(2);
+    tick();
+    cmd_move(100, 300);
+    TEST_ASSERT_EQUAL_INT32(90, f_last(F_ENC_ARM)->tol);
+}
+
+static void test_the_run_state_is_saved_at_the_start_and_the_end(void)
+{
+    boot();
+    R.home_required = false;
+    F.enc_raw = 2345;
+    cmd_move(24000, 300);
+    const frec_t *s = f_last(F_SAVE_RUN);
+    TEST_ASSERT_TRUE(s->run.moving);
+    done(24000, true);
+    s = f_last(F_SAVE_RUN);
+    TEST_ASSERT_FALSE(s->run.moving);
+    TEST_ASSERT_TRUE(s->run.homed);
+    TEST_ASSERT_EQUAL_INT32(24000, s->run.pos);
+    TEST_ASSERT_EQUAL_UINT16(2345, s->run.raw);
+}
+
+static void test_an_end_with_no_magnet_saves_an_unknown_position(void)
+{
+    boot();
+    R.home_required = false;
+    cmd_move(100, 300);
+    F.enc_mag = RIG_MAG_WEAK;
+    done(100, true);
+    TEST_ASSERT_FALSE(f_last(F_SAVE_RUN)->run.homed);
+}
+
+static void test_boot_restores_the_position_when_the_angle_agrees(void)
+{
+    boot_with_run(false, true, -52000, 1000);
+    F.enc_raw = 1002;                                  /* 2 counts: noise */
+    tick();
+    TEST_ASSERT_NOT_NULL(f_last_event("run_restored"));
+    TEST_ASSERT_FALSE(R.home_required);
+    TEST_ASSERT_EQUAL_INT32(-52000, R.pos);
+}
+
+static void test_boot_finds_a_turn_while_off(void)
+{
+    boot_with_run(false, true, -52000, 1000);
+    F.enc_raw = 1100;                                  /* 100 counts = 586 microsteps */
+    tick();
+    const frec_t *e = f_last_event("interrupted_run");
+    TEST_ASSERT_NOT_NULL(e);
+    TEST_ASSERT_NOT_NULL(strstr(e->rec.event.text, "turned"));
+    TEST_ASSERT_TRUE(R.home_required);
+    TEST_ASSERT_EQUAL_INT32(0, R.pos);
+}
+
+static void test_boot_finds_a_move_that_did_not_end(void)
+{
+    boot_with_run(true, true, 0, 1000);
+    tick();
+    TEST_ASSERT_NOT_NULL(f_last_event("interrupted_run"));
+    TEST_ASSERT_TRUE(R.home_required);
+}
+
+static void test_boot_waits_for_the_first_angle(void)
+{
+    boot_with_run(false, true, 500, 1000);
+    F.enc_ok = false;
+    tick();
+    TEST_ASSERT_NULL(f_last_event("run_restored"));
+    TEST_ASSERT_TRUE(R.home_required);
+    F.enc_ok = true;
+    tick();
+    TEST_ASSERT_NOT_NULL(f_last_event("run_restored"));
+}
+
+static void test_boot_with_no_home_needs_a_home_step(void)
+{
+    boot_with_run(false, false, 500, 1000);
+    tick();
+    TEST_ASSERT_NULL(f_last_event("run_restored"));
+    TEST_ASSERT_NULL(f_last_event("interrupted_run"));
+    TEST_ASSERT_TRUE(R.home_required);
+}
+
+static void test_a_unit_change_saves_an_unknown_position(void)
+{
+    boot();
+    R.home_required = false;
+    cmd_unit(2);
+    TEST_ASSERT_FALSE(f_last(F_SAVE_RUN)->run.homed);
+}
+
+static void test_status_shows_the_angle_and_the_magnet(void)
+{
+    boot();
+    F.enc_raw = 3071;
+    F.enc_mag = RIG_MAG_STRONG;
+    cmd(RIG_CMD_STATUS);
+    const frec_t *s = f_last_topic(RIG_TOPIC_STATUS);
+    TEST_ASSERT_EQUAL_INT16(3071, s->rec.status.angle);
+    TEST_ASSERT_EQUAL(RIG_MAG_STRONG, s->rec.status.magnet);
+    F.enc_ok = false;
+    cmd(RIG_CMD_STATUS);
+    TEST_ASSERT_EQUAL_INT16(-1, f_last_topic(RIG_TOPIC_STATUS)->rec.status.angle);
+}
+
+static void test_record_loss_json(void)
+{
+    rig_record_t r = { .topic = RIG_TOPIC_LOSS, .unit = 1,
+                       .loss = { .position = 9000, .from = 0, .target = 24000,
+                                 .interval_us = 150, .loss = -133, .angle = 77,
+                                 .tolerance = 64 } };
+    TEST_ASSERT_TRUE(rig_record_topic(&r, J, sizeof J) > 0);
+    TEST_ASSERT_EQUAL_STRING("rig/1/loss", J);
+    TEST_ASSERT_TRUE(rig_record_json(&r, J, sizeof J) > 0);
+    TEST_ASSERT_EQUAL_STRING("{\"position\":9000,\"from\":0,\"target\":24000,\"interval_us\":150,"
+                             "\"loss\":-133,\"angle\":77,\"tolerance\":64}", J);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1547,5 +1796,23 @@ int main(void)
     RUN_TEST(test_85_c_at_power_on_is_not_a_reading);
     RUN_TEST(test_temp_command_sets_the_limits);
     RUN_TEST(test_temp_command_applies_at_once);
+    RUN_TEST(test_parse_tolerance);
+    RUN_TEST(test_a_move_arms_the_check_and_the_end_disarms_it);
+    RUN_TEST(test_a_loss_halts_holds_and_records);
+    RUN_TEST(test_a_loss_at_idle_is_ignored);
+    RUN_TEST(test_a_loss_ends_the_home_step);
+    RUN_TEST(test_tolerance_command_saves_and_arms_the_next_move);
+    RUN_TEST(test_tolerance_command_rejects_bad_values);
+    RUN_TEST(test_each_unit_has_its_tolerance);
+    RUN_TEST(test_the_run_state_is_saved_at_the_start_and_the_end);
+    RUN_TEST(test_an_end_with_no_magnet_saves_an_unknown_position);
+    RUN_TEST(test_boot_restores_the_position_when_the_angle_agrees);
+    RUN_TEST(test_boot_finds_a_turn_while_off);
+    RUN_TEST(test_boot_finds_a_move_that_did_not_end);
+    RUN_TEST(test_boot_waits_for_the_first_angle);
+    RUN_TEST(test_boot_with_no_home_needs_a_home_step);
+    RUN_TEST(test_a_unit_change_saves_an_unknown_position);
+    RUN_TEST(test_status_shows_the_angle_and_the_magnet);
+    RUN_TEST(test_record_loss_json);
     return UNITY_END();
 }

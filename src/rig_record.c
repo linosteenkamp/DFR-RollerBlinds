@@ -15,6 +15,7 @@ int rig_record_topic(const rig_record_t *rec, char *buf, size_t len)
     case RIG_TOPIC_EVENT:  n = snprintf(buf, len, "rig/%u/event", (unsigned)rec->unit); break;
     case RIG_TOPIC_STATUS: n = snprintf(buf, len, "rig/status"); break;
     case RIG_TOPIC_REPLY:  n = snprintf(buf, len, "rig/reply");  break;
+    case RIG_TOPIC_LOSS:   n = snprintf(buf, len, "rig/%u/loss", (unsigned)rec->unit); break;
     }
     if (n < 0 || (size_t)n >= len) {
         if (len > 0) buf[0] = '\0';
@@ -29,6 +30,18 @@ const char *rig_drv_name(rig_drv_t drv)
     case RIG_DRV_DOWN:  return "down";
     case RIG_DRV_READY: return "ready";
     case RIG_DRV_FAULT: return "fault";
+    }
+    return "unknown";
+}
+
+const char *rig_magnet_name(rig_magnet_t m)
+{
+    switch (m) {
+    case RIG_MAG_NO_REPLY: return "no_reply";
+    case RIG_MAG_NONE:     return "none";
+    case RIG_MAG_WEAK:     return "weak";
+    case RIG_MAG_STRONG:   return "strong";
+    case RIG_MAG_OK:       return "ok";
     }
     return "unknown";
 }
@@ -93,7 +106,8 @@ int rig_record_json(const rig_record_t *rec, char *buf, size_t len)
                      "\"mode\":\"%s\",\"home_required\":%s,"
                      "\"drv_status\":\"0x%08lx\",\"sg_result\":%lu,"
                      "\"limit\":\"%s\",\"limit_fault\":%s,\"homing\":%s,"
-                     "\"temp_c\":%s,\"paused\":%s}",
+                     "\"temp_c\":%s,\"paused\":%s,\"angle\":%d,\"magnet\":\"%s\","
+                     "\"tolerance\":%ld}",
                      rig_state_name(rec->status.state),
                      (long)rec->status.position, (unsigned)rec->unit, motor,
                      rig_drv_name(rec->status.driver),
@@ -106,7 +120,9 @@ int rig_record_json(const rig_record_t *rec, char *buf, size_t len)
                      rec->status.limit_fault ? "true" : "false",
                      rec->status.homing ? "true" : "false",
                      temp_json(rec->status.temp_valid, rec->status.temp_c10, t),
-                     rec->status.paused ? "true" : "false");
+                     rec->status.paused ? "true" : "false",
+                     (int)rec->status.angle, rig_magnet_name(rec->status.magnet),
+                     (long)rec->status.tolerance);
         break;
     }
     case RIG_TOPIC_EVENT: {
@@ -119,6 +135,14 @@ int rig_record_json(const rig_record_t *rec, char *buf, size_t len)
                      name, (unsigned long)rec->event.drv_status, text);
         break;
     }
+    case RIG_TOPIC_LOSS:
+        n = snprintf(buf, len,
+                     "{\"position\":%ld,\"from\":%ld,\"target\":%ld,\"interval_us\":%lu,"
+                     "\"loss\":%ld,\"angle\":%u,\"tolerance\":%ld}",
+                     (long)rec->loss.position, (long)rec->loss.from, (long)rec->loss.target,
+                     (unsigned long)rec->loss.interval_us, (long)rec->loss.loss,
+                     (unsigned)rec->loss.angle, (long)rec->loss.tolerance);
+        break;
     case RIG_TOPIC_REPLY: {
         char text[RIG_MSG_LEN * 6];   /* each byte can become \u00XX */
         if (!json_escape(rec->reply.text, text, sizeof text)) break;
