@@ -324,7 +324,7 @@ ol.steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; max-width: 72
       <text x="500" y="284" text-anchor="middle" class="t-muted">One wire to the driver. When the driver replies, the 1 kΩ permits it to set the level.</text>
     </svg>
     </div>
-    <figcaption>Fig. 2. The UART line. This is the UART part of fig. 1. On the carrier board, the 1&nbsp;kΩ is a 0603 resistor across JP1. A wire on the bottom side connects J9 pin 3 (D0) to J4 pin 4 (<code>TMC_UART</code>). The XIAO also receives the bytes that it sends. The firmware ignores them (ticket #33). Do not bridge the R10 pads: the second PDN pin stays open. The datasheet of the TMC2209 shows this method in §4.3.</figcaption>
+    <figcaption>Fig. 2. The UART line. This is the UART part of fig. 1. On the carrier board, the 1&nbsp;kΩ is a 0603 resistor across JP1. A wire on the bottom side connects J9 pin 3 (D0) to J4 pin 4 (<code>TMC_UART</code>). The XIAO also receives the bytes that it sends. The firmware compares this echo with the bytes that it sent (ticket #33). On <code>bench1</code>, the 1&nbsp;kΩ is in a wire from D10 to the first PDN pin, and a second wire connects J9 pin 3 to the same pin. This is electrically the same. Do not bridge the R10 pads: the second PDN pin stays open. The datasheet of the TMC2209 shows this method in §4.3.</figcaption>
   </figure>
 </section>
 
@@ -372,9 +372,10 @@ ol.steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; max-width: 72
     <li>Remove the XIAO and the TMC2209 from their sockets.</li>
     <li>Solder a 0603 1&nbsp;kΩ resistor across JP1. Do not bridge JP1 with only solder, because the UART then has no 1&nbsp;kΩ.</li>
     <li>On the bottom side, solder a wire from J9 pin 3 to J4 pin 4.</li>
+    <li>Alternative to the two steps above: solder a wire with a 1&nbsp;kΩ resistor in series from D10 to the first PDN pin. Solder a plain wire from J9 pin 3 to the same pin. Keep JP1 open. <code>bench1</code> uses this alternative.</li>
     <li>Solder a 1×7 2.54&nbsp;mm male header into J9.</li>
     <li>Install the TMC2209 and the XIAO again. Refer to the bring-up in <code>hardware/carrier-board/README.md</code> for their orientation.</li>
-    <li>Make the harness of fig. 1. Put the 4.7&nbsp;kΩ pull-up of the DS18B20 between 3V3 and DQ, at the J9 end.</li>
+    <li>Make the harness of fig. 1. Put the 4.7&nbsp;kΩ pull-up of the DS18B20 between 3V3 and DQ, at the J9 end. You can also solder it on the carrier board, from J9 pin 4 to J9 pin 1, as on <code>bench1</code>. Install only one pull-up.</li>
   </ol>
 </section>
 
@@ -382,6 +383,8 @@ ol.steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; max-width: 72
   <h2>Checks before power</h2>
   <ol class="steps">
     <li>With the modules removed, measure J9 pin 6 to J4 pin 4. Expect 1&nbsp;kΩ. Measure J9 pin 3 to J4 pin 4. Expect 0&nbsp;Ω.</li>
+    <li>Install the XIAO. Measure the D0 pin of the XIAO module to J9 pin 3. Expect 0&nbsp;Ω. On <code>bench1</code>, a bad contact in the socket gave 260&nbsp;kΩ, and the driver did not reply.</li>
+    <li>Measure the DS18B20 pull-up from J9 pin 4 to J9 pin 1. Expect 4.7&nbsp;kΩ. A 470&nbsp;Ω resistor (code 471) is not correct.</li>
     <li>Find the NC pin of the KW11-2 with a multimeter before you solder. NC has continuity to COM when the lever is free.</li>
     <li>Measure J8 pin 3 to J8 pin 1 with the switch connected and the lever free. Expect 0&nbsp;Ω. Push the lever. Expect an open circuit.</li>
     <li>Measure the coil resistance of each motor at its cable end. Identify the two pairs.</li>

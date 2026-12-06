@@ -52,7 +52,9 @@ carrier board as it is.
 This diagram shows the single-wire UART of the driver. D10 sends
 through 1 kΩ, and D0 receives on the same wire. On the carrier board,
 the 1 kΩ is a 0603 resistor across JP1. A wire on the bottom side
-connects J9 pin 3 (D0) to J4 pin 4 (`TMC_UART`).
+connects J9 pin 3 (D0) to J4 pin 4 (`TMC_UART`). On `bench1`, the 1 kΩ
+is in a wire from D10 to the first PDN pin, and a second wire connects
+J9 pin 3 to the same pin. This is electrically the same.
 
 ![The driver UART line: D10 through 1 kΩ, D0 direct, to the first PDN pin](docs/wiring/rig-uart.svg)
 
@@ -94,7 +96,7 @@ it. "Check" means that you possibly have it: make sure before you order.
 | 24 V PSU (LRS-50-24) | 1 | Power, to J1 | Have |
 | 1 kΩ resistor, 0603 | 1 | UART TX, across JP1 | Buy |
 | 1×7 male header, 2.54 mm | 1 | J9 | Check |
-| 4.7 kΩ resistor (`RS-C-4K7-5%-0.5W`) | 1 (+2) | DS18B20 pull-up, in the harness. Add 2 for SDA and SCL if the AS5600 module has no pull-ups. | Have |
+| 4.7 kΩ resistor (`RS-C-4K7-5%-0.5W`) | 1 (+2) | DS18B20 pull-up, in the harness or on the carrier board (only one). Add 2 for SDA and SCL if the AS5600 module has no pull-ups. | Have |
 | JST XH 5-pin housing and crimp contacts | 1 | The plug for J8 | Check |
 | 2.54 mm Dupont housings and crimp contacts | 4 positions | The plugs for J9 pins 1, 2, 4 and 5 | Check |
 | U.FL antenna, 2.4 GHz | 1 | Wi-Fi (ticket #36) | Have |
@@ -239,8 +241,10 @@ registers again. Three failed reads in sequence also stop the move.
    comes.
 
 If the driver stays `down` with the text `write 0x00 failed (0x108)`,
-the echo is not correct. Measure the 1 kΩ on JP1 and the wire from J9
-pin 3 to J4 pin 4. With the text `read 0x02 failed (0x107)`, the driver
+the echo is not correct. Measure the 1 kΩ from D10 to J4 pin 4 and the
+wire from J9 pin 3 to J4 pin 4. Then install the XIAO, and measure its
+D0 pin to J9 pin 3. Expect 0 Ω. On `bench1`, a bad contact in the XIAO
+socket gave 260 kΩ. With the text `read 0x02 failed (0x107)`, the driver
 does not reply. Make sure that VM is 24 V.
 
 ## Network (Wi-Fi and MQTT)
