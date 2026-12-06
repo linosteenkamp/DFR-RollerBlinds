@@ -96,6 +96,7 @@ The test rig firmware (`FW_APP=rig`) has these modules. Refer to
 | `tmc2209` | `src/tmc2209.c` | Pure: the TMC2209 UART datagrams, the CRC and the register values | `test/test_tmc2209/` |
 | `tmc_uart` | `src/tmc_uart.c` | The single-wire UART to the TMC2209 (D10 TX through 1 kΩ, D0 RX). It checks the echo. | — |
 | `rig_limit` | `src/rig_limit.c` | The top limit switch on D3: a 1 ms read through `key_filter`. It puts each change at the front of the queue. `LIMIT_NORMALLY_OPEN` selects the NC or the NO contact. | — |
+| `rig_temp` | `src/rig_temp.c` | The DS18B20 on D1 (Espressif `onewire_bus` on RMT and `ds18b20`): a read each 2 s to the queue | — |
 | `rig_store` | `src/rig_store.c` | NVS of the rig (namespace `rig`): the installed unit and the network settings | — |
 | `rig_net_cfg` | `src/rig_net_cfg.c` | Pure: the serial-only commands `wifi`, `mqtt` and `net`, and the settings text with no passwords | `test/test_rig_net/` |
 | `rig_net` | `src/rig_net.c` | Wi-Fi, SNTP and MQTT. It takes commands from `rig/cmd`. A publish task sends the records, so that the dispatcher never waits for the network. | — |

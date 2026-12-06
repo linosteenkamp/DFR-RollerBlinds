@@ -66,6 +66,14 @@ typedef struct {
 #define RIG_HOME_BACKOFF_MAX 24000   /* one output revolution: the switch must close in it */
 #define RIG_HOME_MARGIN_STEPS 2400    /* the move down after the switch closed */
 
+/* The temperature pause (spec, "Stop conditions"), in 0.1 °C. `temp`
+ * changes the limits until the next reset. */
+#define RIG_TEMP_PAUSE_C10   650   /* pause at or above 65 °C */
+#define RIG_TEMP_RESUME_C10  550   /* continue below 55 °C */
+#define RIG_TEMP_TIMEOUT_S   10    /* no valid read for this time: pause */
+#define RIG_TEMP_LIMIT_MIN_C 0     /* the range that `temp` accepts */
+#define RIG_TEMP_LIMIT_MAX_C 100
+
 typedef enum {
     RIG_HOME_NONE,      /* no home step */
     RIG_HOME_LIFT,      /* up, until the switch opens */
@@ -101,6 +109,16 @@ typedef struct {
     bool         home_hit;     /* LIFT: the switch opened */
     bool         home_closed;  /* BACKOFF: the switch closed */
     int32_t      home_zero;    /* BACKOFF: the position where the switch closed */
+    /* the temperature and otpw pause */
+    bool         temp_valid;   /* the last read was valid */
+    int16_t      temp_c10;     /* the last valid read, in 0.1 °C */
+    uint8_t      temp_age_s;   /* seconds (ticks) since the last valid read */
+    int16_t      pause_c10;    /* the limits */
+    int16_t      resume_c10;
+    bool         hot;          /* at or above pause_c10, until below resume_c10 */
+    bool         otpw;         /* the last DRV_STATUS had otpw */
+    bool         paused;       /* hot, otpw or no temperature: no new move */
+    char         pause_why[RIG_MSG_LEN];
 } rig_t;
 
 /* The motor and IRUN of a unit (1-based), or NULL for a unit that is not

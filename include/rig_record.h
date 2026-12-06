@@ -44,6 +44,8 @@ typedef struct {
             int32_t  end;          /* the absolute final position */
             uint32_t interval_us;  /* the step interval at cruise */
             bool     completed;    /* false = stopped before the target */
+            bool     temp_valid;   /* false = no temperature: JSON null */
+            int16_t  temp_c10;     /* the motor case at the end, in 0.1 °C */
         } move;
         struct {
             rig_state_t state;
@@ -58,6 +60,9 @@ typedef struct {
             bool        limit_open;     /* the top limit switch is open now */
             bool        limit_fault;    /* the switch opened; `continue` clears it */
             bool        homing;         /* a home step is in progress */
+            bool        temp_valid;     /* false = no temperature: JSON null */
+            int16_t     temp_c10;       /* the motor case, in 0.1 °C */
+            bool        paused;         /* temperature or otpw: no new move */
         } status;
         struct {
             char     name[RIG_NAME_LEN];   /* for example "driver_fault" */

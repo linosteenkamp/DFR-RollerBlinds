@@ -20,6 +20,7 @@ typedef enum {
     RIG_CMD_CONTINUE, /* continue: clear a driver fault */
     RIG_CMD_MODE,     /* mode <stealth|spread> */
     RIG_CMD_HOME,     /* home: find the top limit switch, and set position 0 */
+    RIG_CMD_TEMP,     /* temp <pause_c> <resume_c>: the limits until the next reset */
 } rig_cmd_type_t;
 
 /* A command that the parser accepted. The parser checks only the syntax.
@@ -30,6 +31,8 @@ typedef struct {
     uint32_t interval_us;  /* MOVE: the step interval at cruise */
     uint8_t  unit;         /* UNIT: the number that the operator typed (1..9) */
     bool     spread;       /* MODE: true = SpreadCycle, false = StealthChop2 */
+    int32_t  pause_c;      /* TEMP: pause at or above this, in °C */
+    int32_t  resume_c;     /* TEMP: continue below this, in °C */
 } rig_cmd_t;
 
 typedef enum {
@@ -38,6 +41,7 @@ typedef enum {
     RIG_EVT_MOTION_DONE,  /* .done: motion stopped */
     RIG_EVT_TICK,         /* each second: examine the driver */
     RIG_EVT_LIMIT,        /* .limit: the top limit switch changed (and once at boot) */
+    RIG_EVT_TEMP,         /* .temp: a DS18B20 read, about each 2 s */
 } rig_event_type_t;
 
 typedef struct {
@@ -52,6 +56,10 @@ typedef struct {
         struct {
             bool open;          /* true = open: at the top, or a broken wire */
         } limit;
+        struct {
+            bool    valid;      /* false = the read failed */
+            int16_t c10;        /* the motor case temperature, in 0.1 °C */
+        } temp;
     };
 } rig_event_t;
 

@@ -1023,7 +1023,12 @@ static void test_record_move_json(void)
                                  .interval_us = 150, .completed = false } };
     TEST_ASSERT_TRUE(rig_record_json(&r, J, sizeof J) > 0);
     TEST_ASSERT_EQUAL_STRING(
-        "{\"from\":0,\"target\":-1000,\"end\":-998,\"interval_us\":150,\"completed\":false}", J);
+        "{\"from\":0,\"target\":-1000,\"end\":-998,\"interval_us\":150,\"completed\":false,"
+        "\"temp_c\":null}", J);
+    r.move.temp_valid = true;
+    r.move.temp_c10 = -5;
+    TEST_ASSERT_TRUE(rig_record_json(&r, J, sizeof J) > 0);
+    TEST_ASSERT_NOT_NULL(strstr(J, "\"temp_c\":-0.5}"));
 }
 
 static void test_record_status_json(void)
@@ -1033,13 +1038,16 @@ static void test_record_status_json(void)
                                    .motor = "17HS4401", .driver = RIG_DRV_READY,
                                    .enabled = true, .spread = false,
                                    .home_required = true,
-                                   .drv_status = 0x80000000u, .sg_result = 42 } };
+                                   .drv_status = 0x80000000u, .sg_result = 42,
+                                   .temp_valid = true, .temp_c10 = 234,
+                                   .paused = true } };
     TEST_ASSERT_TRUE(rig_record_json(&r, J, sizeof J) > 0);
     TEST_ASSERT_EQUAL_STRING(
         "{\"state\":\"moving\",\"position\":6123,\"unit\":1,\"motor\":\"17HS4401\","
         "\"driver\":\"ready\",\"enabled\":true,\"mode\":\"stealth\","
         "\"home_required\":true,\"drv_status\":\"0x80000000\",\"sg_result\":42,"
-        "\"limit\":\"closed\",\"limit_fault\":false,\"homing\":false}", J);
+        "\"limit\":\"closed\",\"limit_fault\":false,\"homing\":false,"
+        "\"temp_c\":23.4,\"paused\":true}", J);
 }
 
 static void test_record_reply_json_escapes_the_text(void)
@@ -1282,6 +1290,157 @@ static void test_a_driver_fault_ends_the_home_step(void)
     TEST_ASSERT_EQUAL(RIG_HOME_NONE, R.home);
 }
 
+/* ================== the temperature and otpw pause ================== */
+
+static void temp(int16_t c10)
+{
+    rig_event_t e = { .type = RIG_EVT_TEMP, .temp = { .valid = true, .c10 = c10 } };
+    rig_handle(&R, &e);
+}
+
+static void temp_fail(void)
+{
+    rig_event_t e = { .type = RIG_EVT_TEMP, .temp = { .valid = false } };
+    rig_handle(&R, &e);
+}
+
+static void cmd_temp(int32_t pause_c, int32_t resume_c)
+{
+    rig_event_t e = { .type = RIG_EVT_CMD,
+                      .cmd = { .type = RIG_CMD_TEMP, .pause_c = pause_c, .resume_c = resume_c } };
+    rig_handle(&R, &e);
+}
+
+static void test_parse_temp(void)
+{
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("temp 30 28"));
+    TEST_ASSERT_EQUAL(RIG_CMD_TEMP, P.type);
+    TEST_ASSERT_EQUAL_INT32(30, P.pause_c);
+    TEST_ASSERT_EQUAL_INT32(28, P.resume_c);
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("temp 30"));
+    TEST_ASSERT_EQUAL_STRING("usage: temp <pause_c> <resume_c>", ERR);
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("temp a 28"));
+}
+
+static void test_status_shows_the_temperature(void)
+{
+    boot();
+    temp(234);
+    cmd(RIG_CMD_STATUS);
+    const frec_t *s = f_last_topic(RIG_TOPIC_STATUS);
+    TEST_ASSERT_TRUE(s->rec.status.temp_valid);
+    TEST_ASSERT_EQUAL_INT16(234, s->rec.status.temp_c10);
+    TEST_ASSERT_FALSE(s->rec.status.paused);
+}
+
+static void test_hot_pauses_at_65_and_continues_below_55(void)
+{
+    boot();
+    temp(649);
+    TEST_ASSERT_FALSE(R.paused);
+    temp(650);
+    TEST_ASSERT_TRUE(R.paused);
+    TEST_ASSERT_NOT_NULL(f_last_event("pause"));
+    cmd_move(100, 300);
+    assert_reply(false, "paused");
+    cmd(RIG_CMD_HOME);
+    assert_reply(false, "paused");
+    temp(600);                                        /* between: still paused */
+    TEST_ASSERT_TRUE(R.paused);
+    F.n = 0;
+    temp(549);
+    TEST_ASSERT_FALSE(R.paused);
+    TEST_ASSERT_NOT_NULL(f_last_event("resume"));
+    cmd_move(100, 300);
+    TEST_ASSERT_EQUAL(1, f_count(F_MOTION_START));
+}
+
+static void test_a_pause_lets_the_current_move_finish(void)
+{
+    boot();
+    temp(300);
+    cmd_move(24000, 300);
+    F.n = 0;
+    temp(700);
+    TEST_ASSERT_TRUE(R.paused);
+    TEST_ASSERT_EQUAL(0, f_count(F_MOTION_STOP));
+    TEST_ASSERT_EQUAL(0, f_count(F_MOTION_HALT));
+    TEST_ASSERT_EQUAL(RIG_STATE_MOVING, R.state);
+    done(24000, true);
+    TEST_ASSERT_TRUE(f_last_topic(RIG_TOPIC_MOVE)->rec.move.completed);
+    TEST_ASSERT_EQUAL_INT16(700, f_last_topic(RIG_TOPIC_MOVE)->rec.move.temp_c10);
+    TEST_ASSERT_TRUE(R.enabled);                      /* it holds at IHOLD */
+    cmd_move(100, 300);
+    assert_reply(false, "paused");
+}
+
+static void test_otpw_pauses_and_continues(void)
+{
+    boot();
+    temp(300);
+    F.regs[TMC_REG_DRV_STATUS] = TMC_DRV_OTPW;
+    tick();
+    TEST_ASSERT_TRUE(R.paused);
+    const frec_t *e = f_last_event("pause");
+    TEST_ASSERT_NOT_NULL(e);
+    TEST_ASSERT_NOT_NULL(strstr(e->rec.event.text, "otpw"));
+    TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);          /* not a fault */
+    F.regs[TMC_REG_DRV_STATUS] = 0;
+    temp(300);
+    tick();
+    TEST_ASSERT_FALSE(R.paused);
+    TEST_ASSERT_NOT_NULL(f_last_event("resume"));
+}
+
+static void test_no_temperature_for_10_s_pauses(void)
+{
+    boot();
+    temp(300);
+    for (int i = 0; i < RIG_TEMP_TIMEOUT_S - 1; i++) { temp_fail(); tick(); }
+    TEST_ASSERT_FALSE(R.paused);
+    tick();
+    TEST_ASSERT_TRUE(R.paused);
+    TEST_ASSERT_NOT_NULL(strstr(f_last_event("pause")->rec.event.text, "no temperature"));
+    TEST_ASSERT_FALSE(f_last_topic(RIG_TOPIC_STATUS)->rec.status.temp_valid);
+    temp(310);
+    TEST_ASSERT_FALSE(R.paused);
+}
+
+static void test_85_c_at_power_on_is_not_a_reading(void)
+{
+    boot();
+    temp(850);
+    TEST_ASSERT_FALSE(R.temp_valid);
+    TEST_ASSERT_FALSE(R.paused);
+}
+
+static void test_temp_command_sets_the_limits(void)
+{
+    boot();
+    temp(295);
+    cmd_temp(30, 28);
+    assert_reply(true, "pause at 30");
+    TEST_ASSERT_FALSE(R.paused);
+    temp(300);
+    TEST_ASSERT_TRUE(R.paused);
+    temp(285);
+    TEST_ASSERT_TRUE(R.paused);
+    temp(279);
+    TEST_ASSERT_FALSE(R.paused);
+    cmd_temp(30, 30);
+    assert_reply(false, "resume_c < pause_c");
+    cmd_temp(120, 50);
+    assert_rejected();
+}
+
+static void test_temp_command_applies_at_once(void)
+{
+    boot();
+    temp(400);
+    cmd_temp(35, 30);                                 /* 40 C is above the new limit */
+    TEST_ASSERT_TRUE(R.paused);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1379,5 +1538,14 @@ int main(void)
     RUN_TEST(test_limit_open_in_the_margin_is_a_fault);
     RUN_TEST(test_home_needs_a_ready_driver_and_idle);
     RUN_TEST(test_a_driver_fault_ends_the_home_step);
+    RUN_TEST(test_parse_temp);
+    RUN_TEST(test_status_shows_the_temperature);
+    RUN_TEST(test_hot_pauses_at_65_and_continues_below_55);
+    RUN_TEST(test_a_pause_lets_the_current_move_finish);
+    RUN_TEST(test_otpw_pauses_and_continues);
+    RUN_TEST(test_no_temperature_for_10_s_pauses);
+    RUN_TEST(test_85_c_at_power_on_is_not_a_reading);
+    RUN_TEST(test_temp_command_sets_the_limits);
+    RUN_TEST(test_temp_command_applies_at_once);
     return UNITY_END();
 }

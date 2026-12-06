@@ -60,7 +60,10 @@ static void publish_status(rig_t *r)
                                      .sg_result = r->sg_result,
                                      .limit_open = r->limit_open,
                                      .limit_fault = r->limit_fault,
-                                     .homing = r->home != RIG_HOME_NONE } };
+                                     .homing = r->home != RIG_HOME_NONE,
+                                     .temp_valid = r->temp_valid,
+                                     .temp_c10 = r->temp_c10,
+                                     .paused = r->paused } };
     snprintf(rec.status.motor, sizeof rec.status.motor, "%s", u ? u->motor : "");
     (void)r->io->publish(&rec, QOS_STATUS, true);
 }
@@ -218,6 +221,7 @@ static void handle_tick(rig_t *r)
     r->read_fails = 0;
     r->drv_status = st;
     r->sg_result  = sg;
+    r->otpw       = (st & TMC_DRV_OTPW) != 0;
 
     if (st & TMC_DRV_OT)    { fault(r, "overtemperature (ot)"); return; }
     if (st & TMC_DRV_SHORT) { fault(r, "short circuit (s2g or s2vs)"); return; }
@@ -235,6 +239,79 @@ static void handle_tick(rig_t *r)
         (void)bring_up(r);   /* it publishes driver_down when it fails */
         publish_status(r);
     }
+}
+
+/* ------------------------------------------------------ temperature pause */
+
+/* A temperature in 0.1 °C as text, for example "65.0". */
+static const char *c10_text(int16_t c10, char out[12])
+{
+    int v = c10 < 0 ? -c10 : c10;
+    snprintf(out, 12, "%s%d.%d", c10 < 0 ? "-" : "", v / 10, v % 10);
+    return out;
+}
+
+/* Hysteresis: hot at or above the pause limit, until below the resume limit. */
+static void eval_hot(rig_t *r)
+{
+    if (!r->temp_valid) return;   /* "no temperature" has its own pause */
+    if (r->hot) {
+        if (r->temp_c10 < r->resume_c10) r->hot = false;
+    } else if (r->temp_c10 >= r->pause_c10) {
+        r->hot = true;
+    }
+}
+
+/* Set or clear the pause. The pause never stops a move: the current move
+ * finishes, and no new move starts until the pause ends. */
+static void update_pause(rig_t *r)
+{
+    char why[RIG_MSG_LEN] = "";
+    char a[12], b[12], c[12];
+    if (r->hot) {
+        snprintf(why, sizeof why, "motor case %s C, the limit is %s C (continue below %s C)",
+                 c10_text(r->temp_c10, a), c10_text(r->pause_c10, b),
+                 c10_text(r->resume_c10, c));
+    } else if (r->temp_age_s >= RIG_TEMP_TIMEOUT_S) {
+        snprintf(why, sizeof why, "no temperature for %d s (DS18B20)", RIG_TEMP_TIMEOUT_S);
+    } else if (r->otpw) {
+        snprintf(why, sizeof why, "driver prewarning (otpw)");
+    }
+    bool want = why[0] != '\0';
+    if (want == r->paused) {
+        if (want) snprintf(r->pause_why, sizeof r->pause_why, "%s", why);
+        return;
+    }
+    r->paused = want;
+    if (want) {
+        snprintf(r->pause_why, sizeof r->pause_why, "%s", why);
+        publish_event(r, "pause", why);
+    } else {
+        r->pause_why[0] = '\0';
+        publish_event(r, "resume", "");
+    }
+    publish_status(r);
+}
+
+static void handle_temp(rig_t *r, bool valid, int16_t c10)
+{
+    /* 85.0 C is the power-on value of a DS18B20 that did not convert. */
+    if (valid && c10 != 850) {
+        r->temp_valid = true;
+        r->temp_c10   = c10;
+        r->temp_age_s = 0;
+        eval_hot(r);
+    }
+    update_pause(r);
+}
+
+/* Each second (after the driver check). */
+static void temp_tick(rig_t *r)
+{
+    if (r->drv != RIG_DRV_READY) r->otpw = false;
+    if (r->temp_age_s < UINT8_MAX) r->temp_age_s++;
+    if (r->temp_age_s >= RIG_TEMP_TIMEOUT_S) r->temp_valid = false;
+    update_pause(r);
 }
 
 /* ---------------------------------------------------------------- commands */
@@ -278,6 +355,11 @@ static void handle_move(rig_t *r, const rig_cmd_t *c)
     }
     if (r->drv != RIG_DRV_READY) {
         snprintf(msg, sizeof msg, "move: the driver is not ready (%s)", r->drv_msg);
+        reply(r, false, msg);
+        return;
+    }
+    if (r->paused) {
+        snprintf(msg, sizeof msg, "move: paused, %s", r->pause_why);
         reply(r, false, msg);
         return;
     }
@@ -428,6 +510,26 @@ static void handle_mode(rig_t *r, bool spread)
     publish_status(r);
 }
 
+static void handle_temp_cmd(rig_t *r, int32_t pause_c, int32_t resume_c)
+{
+    char msg[RIG_MSG_LEN];
+    if (pause_c < RIG_TEMP_LIMIT_MIN_C || pause_c > RIG_TEMP_LIMIT_MAX_C ||
+        resume_c < RIG_TEMP_LIMIT_MIN_C || resume_c >= pause_c) {
+        snprintf(msg, sizeof msg, "temp: %d <= resume_c < pause_c <= %d",
+                 RIG_TEMP_LIMIT_MIN_C, RIG_TEMP_LIMIT_MAX_C);
+        reply(r, false, msg);
+        return;
+    }
+    r->pause_c10  = (int16_t)(pause_c * 10);
+    r->resume_c10 = (int16_t)(resume_c * 10);
+    r->hot = false;      /* evaluate again with the new limits */
+    eval_hot(r);
+    snprintf(msg, sizeof msg, "temp: pause at %ld C, continue below %ld C (until the next reset)",
+             (long)pause_c, (long)resume_c);
+    reply(r, true, msg);
+    update_pause(r);
+}
+
 /* ------------------------------------------------------------- home step */
 
 static void home_end(rig_t *r, bool ok, const char *why)
@@ -463,6 +565,11 @@ static void handle_home(rig_t *r)
     }
     if (r->drv != RIG_DRV_READY) {
         snprintf(msg, sizeof msg, "home: the driver is not ready (%s)", r->drv_msg);
+        reply(r, false, msg);
+        return;
+    }
+    if (r->paused) {
+        snprintf(msg, sizeof msg, "home: paused, %s", r->pause_why);
         reply(r, false, msg);
         return;
     }
@@ -580,7 +687,9 @@ static void handle_motion_done(rig_t *r, int32_t steps, bool completed)
     rig_record_t rec = { .topic = RIG_TOPIC_MOVE, .unit = r->unit,
                          .move = { .from = r->move_from, .target = r->move_target,
                                    .end = steps, .interval_us = r->move_interval_us,
-                                   .completed = completed } };
+                                   .completed = completed,
+                                   .temp_valid = r->temp_valid,
+                                   .temp_c10 = r->temp_c10 } };
     (void)r->io->publish(&rec, QOS_MOVE, false);
     if (r->home != RIG_HOME_NONE) home_next(r);
     publish_status(r);
@@ -597,6 +706,8 @@ void rig_init(rig_t *r, const rig_ports_t *io, const rig_config_t *cfg)
     /* The position after a boot is not known. The home step sets it. The
      * limit adapter sends the state of the switch after the boot. */
     r->home_required = true;
+    r->pause_c10     = RIG_TEMP_PAUSE_C10;
+    r->resume_c10    = RIG_TEMP_RESUME_C10;
     snprintf(r->drv_msg, sizeof r->drv_msg, "%s",
              r->unit ? "not configured yet" : "no unit: send unit 1 or unit 2");
 }
@@ -614,6 +725,9 @@ void rig_handle(rig_t *r, const rig_event_t *ev)
         case RIG_CMD_CONTINUE: handle_continue(r);             break;
         case RIG_CMD_MODE:     handle_mode(r, ev->cmd.spread); break;
         case RIG_CMD_HOME:     handle_home(r);                 break;
+        case RIG_CMD_TEMP:
+            handle_temp_cmd(r, ev->cmd.pause_c, ev->cmd.resume_c);
+            break;
         }
         break;
     case RIG_EVT_BAD_CMD:
@@ -624,6 +738,10 @@ void rig_handle(rig_t *r, const rig_event_t *ev)
         break;
     case RIG_EVT_TICK:
         handle_tick(r);
+        temp_tick(r);
+        break;
+    case RIG_EVT_TEMP:
+        handle_temp(r, ev->temp.valid, ev->temp.c10);
         break;
     case RIG_EVT_LIMIT:
         handle_limit(r, ev->limit.open);

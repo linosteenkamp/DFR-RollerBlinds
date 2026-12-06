@@ -61,17 +61,28 @@ static bool json_escape(const char *s, char *out, size_t len)
     return true;
 }
 
+/* A temperature in 0.1 °C as a JSON number with one decimal, or null. */
+static const char *temp_json(bool valid, int16_t c10, char out[12])
+{
+    if (!valid) return "null";
+    int v = c10 < 0 ? -c10 : c10;
+    snprintf(out, 12, "%s%d.%d", c10 < 0 ? "-" : "", v / 10, v % 10);
+    return out;
+}
+
 int rig_record_json(const rig_record_t *rec, char *buf, size_t len)
 {
+    char t[12];
     int n = -1;
     switch (rec->topic) {
     case RIG_TOPIC_MOVE:
         n = snprintf(buf, len,
                      "{\"from\":%ld,\"target\":%ld,\"end\":%ld,"
-                     "\"interval_us\":%lu,\"completed\":%s}",
+                     "\"interval_us\":%lu,\"completed\":%s,\"temp_c\":%s}",
                      (long)rec->move.from, (long)rec->move.target,
                      (long)rec->move.end, (unsigned long)rec->move.interval_us,
-                     rec->move.completed ? "true" : "false");
+                     rec->move.completed ? "true" : "false",
+                     temp_json(rec->move.temp_valid, rec->move.temp_c10, t));
         break;
     case RIG_TOPIC_STATUS: {
         char motor[RIG_NAME_LEN * 6];
@@ -81,7 +92,8 @@ int rig_record_json(const rig_record_t *rec, char *buf, size_t len)
                      "\"motor\":\"%s\",\"driver\":\"%s\",\"enabled\":%s,"
                      "\"mode\":\"%s\",\"home_required\":%s,"
                      "\"drv_status\":\"0x%08lx\",\"sg_result\":%lu,"
-                     "\"limit\":\"%s\",\"limit_fault\":%s,\"homing\":%s}",
+                     "\"limit\":\"%s\",\"limit_fault\":%s,\"homing\":%s,"
+                     "\"temp_c\":%s,\"paused\":%s}",
                      rig_state_name(rec->status.state),
                      (long)rec->status.position, (unsigned)rec->unit, motor,
                      rig_drv_name(rec->status.driver),
@@ -92,7 +104,9 @@ int rig_record_json(const rig_record_t *rec, char *buf, size_t len)
                      (unsigned long)rec->status.sg_result,
                      rec->status.limit_open ? "open" : "closed",
                      rec->status.limit_fault ? "true" : "false",
-                     rec->status.homing ? "true" : "false");
+                     rec->status.homing ? "true" : "false",
+                     temp_json(rec->status.temp_valid, rec->status.temp_c10, t),
+                     rec->status.paused ? "true" : "false");
         break;
     }
     case RIG_TOPIC_EVENT: {

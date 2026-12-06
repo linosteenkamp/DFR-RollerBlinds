@@ -15,7 +15,8 @@ no Zigbee and no keypad. It uses the same `motion`, `ramp` and
 
 The rig firmware has the serial console, the driver UART (ticket #33),
 the unit selection, the hold rules, Wi-Fi and MQTT (ticket #36), and the
-top limit switch with the home step (ticket #35). The encoder, the
+top limit switch with the home step (ticket #35), and the temperature
+and driver-prewarning pauses (ticket #37). The encoder, the
 interrupted-run check (ticket #34) and the test profiles come in later
 tickets.
 
@@ -173,6 +174,7 @@ shows what you type (`monitor_echo = yes`).
 | `continue` | Clear a driver fault. The firmware writes the registers again. |
 | `mode <stealth\|spread>` | Select StealthChop2 (the default, as on the blind) or SpreadCycle. The mode is not kept after a reset. |
 | `home` | Find the top limit switch, and set position 0. Refer to [The home step](#the-home-step). |
+| `temp <pause_c> <resume_c>` | Set the limits of the temperature pause, in °C, until the next reset. The default is `temp 65 55`. Refer to [The pause](#the-pause). |
 
 The ramp is the same as on the blind: the first step is at 500 µs, and
 the acceleration has 800 steps. At 1/8 microstep through the 1:15
@@ -303,6 +305,43 @@ microsteps, or does not close in 24 000 microsteps.
 
 **Bench result, 2026-12-06 (`bench1`, 17HS4401 with no gearbox, switch
 on NO).** Steps 1 to 4 passed. Step 5 is not possible with NO wiring.
+
+### The pause
+
+The pause protects the PETG housing and the driver. A DS18B20 on D1 (J9
+pin 4) reads the motor case temperature each 2 s. The rig pauses for
+each of these causes:
+
+| Cause | Pause | Continue |
+|---|---|---|
+| The motor case is at or above 65 °C | Yes | Below 55 °C |
+| The driver prewarning `otpw` is set in `DRV_STATUS` | Yes | When `otpw` is clear |
+| No valid temperature for 10 s (no sensor, a CRC error, a broken wire) | Yes | At the next valid read |
+
+A pause does not stop the current move. The move finishes, and the
+driver holds at `IHOLD`. Then the rig rejects `move` and `home`, and the
+reply gives the cause. The rig sends the event `pause` with the cause,
+and the event `resume` when the pause ends. The status and the `move`
+record have `temp_c` (`null` when there is no valid temperature), and
+the status has `paused`.
+
+A DS18B20 reads 85.0 °C at power-on, before its first conversion. The
+rig ignores this value.
+
+The 4.7 kΩ pull-up goes from J9 pin 4 (DQ) to J9 pin 1 (3V3). If the
+pull-up goes to a different pin, DQ stays low and the rig pauses with
+"no temperature".
+
+### Bench check of the pause
+
+1. Send `status`. Make sure that `temp_c` shows the room temperature.
+2. Send `temp 30 28`.
+3. Hold the probe in your hand. Above 30 °C, the event `pause` comes.
+4. Release the probe. Below 28 °C, the event `resume` comes.
+5. Reset the rig. The limits go back to 65 °C and 55 °C.
+
+**Bench result, 2026-12-06 (`bench1`).** The room read 26.0 °C. The
+rig paused at 30.4 °C and continued at 27.9 °C.
 
 ## Network (Wi-Fi and MQTT)
 
@@ -438,9 +477,9 @@ in them.
 
 | Topic | When | Fields |
 |---|---|---|
-| `rig/status` | At each change of state, and for `status` | `state`, `position`, `unit`, `motor`, `driver`, `enabled`, `mode`, `home_required`, `drv_status`, `sg_result`, `limit`, `limit_fault`, `homing` |
-| `rig/<unit>/move` | At the end of each move | `from`, `target`, `end`, `interval_us`, `completed` |
-| `rig/<unit>/event` | `driver_ready`, `driver_down`, `driver_fault`, `limit_fault`, `home_done`, `home_failed` | `event`, `drv_status`, `text` |
+| `rig/status` | At each change of state, and for `status` | `state`, `position`, `unit`, `motor`, `driver`, `enabled`, `mode`, `home_required`, `drv_status`, `sg_result`, `limit`, `limit_fault`, `homing`, `temp_c`, `paused` |
+| `rig/<unit>/move` | At the end of each move | `from`, `target`, `end`, `interval_us`, `completed`, `temp_c` |
+| `rig/<unit>/event` | `driver_ready`, `driver_down`, `driver_fault`, `limit_fault`, `home_done`, `home_failed`, `pause`, `resume` | `event`, `drv_status`, `text` |
 | `rig/reply` | The answer to a command | `ok`, `text` |
 
 An example session:
@@ -449,7 +488,7 @@ An example session:
 unit 1
 rig/1/event {"event":"driver_ready","drv_status":"0x00000000","text":""}
 rig/reply {"ok":true,"text":"unit: 1 (17HS4401, IRUN 31), driver ready, a home step is required"}
-rig/status {"state":"idle","position":0,"unit":1,"motor":"17HS4401","driver":"ready","enabled":false,"mode":"stealth","home_required":true,"drv_status":"0x00000000","sg_result":0,"limit":"closed","limit_fault":false,"homing":false}
+rig/status {"state":"idle","position":0,"unit":1,"motor":"17HS4401","driver":"ready","enabled":false,"mode":"stealth","home_required":true,"drv_status":"0x00000000","sg_result":0,"limit":"closed","limit_fault":false,"homing":false,"temp_c":26.0,"paused":false}
 move 24000 150
 rig/status {"state":"moving","position":0,...}
 rig/1/move {"from":0,"target":24000,"end":24000,"interval_us":150,"completed":true}

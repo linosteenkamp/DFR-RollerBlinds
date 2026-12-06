@@ -25,6 +25,7 @@
 #include "rig_limit.h"
 #include "rig_net.h"
 #include "rig_store.h"
+#include "rig_temp.h"
 #include "tmc_uart.h"
 
 static const char *TAG = "RIG";
@@ -38,7 +39,7 @@ static const char *TAG = "RIG";
 #define PIN_EN       20     /* D9 */
 #define PIN_UART_TX  18     /* D10, through 1 kΩ to PDN_UART */
 #define PIN_UART_RX  0      /* D0, J9 pin 3, wired to PDN_UART */
-#define PIN_ONEWIRE  1      /* D1, J9 pin 4: DS18B20 (ticket #37) */
+#define PIN_ONEWIRE  1      /* D1, J9 pin 4: DS18B20, 4.7 kΩ pull-up on the board */
 #define PIN_SCL      2      /* D2, J8 pin 2 (LED output, 150 Ω): AS5600 (ticket #34) */
 #define PIN_LIMIT    21     /* D3, J8 pin 3 (FN): KW11-2 to GND */
 /* bench1 has the KW11-2 on its NO contact (the owner accepted the risk on
@@ -174,6 +175,11 @@ void app_main(void)
      * change at the front of the queue. */
     ESP_ERROR_CHECK(rig_limit_init(PIN_LIMIT, LIMIT_NORMALLY_OPEN, s_queue));
 
+    /* A failed init does not stop the rig: with no temperature, rig_ctl
+     * pauses after 10 s. */
+    esp_err_t terr = rig_temp_init(PIN_ONEWIRE, s_queue);
+    if (terr != ESP_OK) ESP_LOGE(TAG, "DS18B20 init failed (%s)", esp_err_to_name(terr));
+
     ESP_ERROR_CHECK(rig_console_init(s_queue));
     /* After the console: MQTT puts its commands in the queue through it.
      * A network fault does not stop the rig: the console still works. */
@@ -189,7 +195,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_timer_start_periodic(tick, TICK_US));
 
     ESP_LOGI(TAG, "test rig ready, unit %u. Commands: move <steps> <interval_us>, stop, "
-                  "status, unit <1|2>, release, continue, mode <stealth|spread>, home "
+                  "status, unit <1|2>, release, continue, mode <stealth|spread>, home, temp <pause_c> <resume_c> "
                   "(interval_us %u..%u). Serial only: wifi, mqtt, net", (unsigned)unit, (unsigned)RAMP_MIN_CRUISE_US,
              (unsigned)RAMP_MAX_CRUISE_US);
 }
