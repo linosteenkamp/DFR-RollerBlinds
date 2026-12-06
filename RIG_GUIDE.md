@@ -306,6 +306,12 @@ Send a command from the Pi:
 mosquitto_pub -h localhost -u rig -P <password> -t rig/cmd -m "status"
 ```
 
+If `net` shows `wifi down` and the log shows `wifi down (reason 201)`,
+the rig did not find the network. Make sure that the antenna is fully
+engaged on the U.FL connector. On 2026-12-06 the rig found no network
+at all until the antenna was installed again. The ESP32-C6 uses only
+2.4 GHz.
+
 When Wi-Fi or the broker stops, the rig continues. It drops the records
 that it cannot send, and it connects again when the network returns.
 The serial console continues to show all the records.
