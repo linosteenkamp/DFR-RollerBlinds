@@ -13,8 +13,11 @@
 #define TMC_PORT     UART_NUM_1
 #define TMC_ADDR     0          /* MS1 and MS2 on GND */
 #define RX_BUF_LEN   256        /* the driver needs more than the FIFO (128) */
-#define ECHO_TIMEOUT pdMS_TO_TICKS(10)
-#define REPLY_TIMEOUT pdMS_TO_TICKS(20)
+/* A timeout of 1 tick can end at once: the tick (10 ms at 100 Hz) can
+ * come directly after the call. Thus each timeout is 2 ticks or more. */
+#define MIN_TICKS(ms) (pdMS_TO_TICKS(ms) < 2 ? 2 : pdMS_TO_TICKS(ms))
+#define ECHO_TIMEOUT  MIN_TICKS(20)
+#define REPLY_TIMEOUT MIN_TICKS(20)
 
 esp_err_t tmc_uart_init(int gpio_tx, int gpio_rx, uint32_t baud)
 {
