@@ -341,7 +341,11 @@ pull-up goes to a different pin, DQ stays low and the rig pauses with
 5. Reset the rig. The limits go back to 65 °C and 55 °C.
 
 **Bench result, 2026-12-06 (`bench1`).** The room read 26.0 °C. The
-rig paused at 30.4 °C and continued at 27.9 °C.
+rig paused at 30.4 °C and continued at 27.9 °C. In a second check with
+24 V and the motor, the rig paused at 30.3 °C during `move -400000 300`.
+The move finished at its target, the driver held, and the rig rejected
+the next `move` with the cause. It continued at 27.9 °C. The `otpw`
+pause has host tests only.
 
 ## Network (Wi-Fi and MQTT)
 
