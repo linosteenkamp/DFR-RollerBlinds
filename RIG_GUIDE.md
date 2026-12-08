@@ -106,9 +106,9 @@ it. "Check" means that you possibly have it: make sure before you order.
 | U.FL antenna, 2.4 GHz | 1 | Wi-Fi (ticket #36) | Have |
 | 5 L water container (80 g empty) | 1 | Test load | Have |
 | AS5600 module HW-993 | 1 (+1 spare) | Angle of the spool tube, on bracket 2. It must operate at 3.3 V (VDD5V and VDD3V3 connected together). | Have |
-| Diametric magnet, Ø4 × 1.5 mm | 1 | In the end of the spool tube (pocket Ø4.2 × 1.6 mm) | Have |
+| Diametric magnet, Ø5.9 × 2.5 mm, N35SH | 1 | In the end of the spool tube (pocket Ø6.1 × 2.5 mm). The Ø4 × 1.5 mm magnet of the AS5600 kit is too weak: the status shows `none`. | Have |
 | DS18B20, TO-92 or a probe in a 6 mm metal tube | 1 | Motor case temperature | Have |
-| Ball bearing 61804-2RS1 | 1 | Bracket 2, for the journal of the spool tube | Check |
+| Printed bushing, bore 20.10 mm (`hardware/rig/stl/rig-bushing-bore-20.10.stl`) | 1 | Bracket 2, for the journal of the spool tube. It replaces the ball bearing 61804-2RS1, which had too much play. A bore of 20.25 mm is also in the folder. | Have |
 | 4-core cable | 0.5 m | AS5600 to J8 and J9 | Buy |
 | 2-core and 3-core cable | 1 m each | KW11-2 to J8, DS18B20 to J9 | Check |
 | Braided cord, 2 mm (for example Dyneema), rated 20 kg or more | 3 m | Spool to the container. Tie it to the centre of the handle bar. | Buy |
@@ -174,7 +174,7 @@ shows what you type (`monitor_echo = yes`).
 | `continue` | Clear a driver fault. The firmware writes the registers again. |
 | `mode <stealth\|spread>` | Select StealthChop2 (the default, as on the blind) or SpreadCycle. The mode is not kept after a reset. |
 | `home` | Find the top limit switch, and set position 0. Refer to [The home step](#the-home-step). |
-| `tolerance <microsteps>` | Set the lost-step tolerance of the installed unit, 6 to 24 000. NVS keeps it. The default is 64. Refer to [Lost steps](#lost-steps). |
+| `tolerance <microsteps>` | Set the lost-step tolerance of the installed unit, 6 to 24 000. NVS keeps it. The default is 128. Refer to [Lost steps](#lost-steps). |
 | `temp <pause_c> <resume_c>` | Set the limits of the temperature pause, in °C, until the next reset. The default is `temp 65 55`. Refer to [The pause](#the-pause). |
 
 The ramp is the same as on the blind: the first step is at 500 µs, and
@@ -351,7 +351,7 @@ pause has host tests only.
 ### Lost steps
 
 An AS5600 reads the angle of the spool tube (output). A diametric
-magnet (Ø4 mm, from the AS5600 kit) is in the end of the tube. The
+magnet (Ø5.9 × 2.5 mm) is in the end of the tube. The
 sensor is in bracket 2. One output revolution is 4096 counts and
 24 000 microsteps, so one count is 5.86 microsteps.
 
@@ -363,8 +363,13 @@ the next step, with no ramp. The driver holds. The rig sends a
 loss and the angle. A loss sets `"home_required":true`, because the
 step count is then wrong.
 
-The tolerance is 64 microsteps (about 11 counts) for each unit until
-the baseline step (ticket #38) sets it. The status shows `angle`,
+The tolerance is 128 microsteps (about 22 counts) for each unit until
+the baseline step (ticket #38) sets it. The tolerance must be more
+than the backlash and the lag in a ramp. At the first sample of a
+move, the gears can be against the other side. At 64 microsteps, each
+reversal stopped with a false loss. A unit keeps its value in NVS:
+a unit that has a value from before this change keeps it. Send
+`tolerance 128` to change it. The status shows `angle`,
 `magnet` and `tolerance`.
 
 | `magnet` | Meaning |
@@ -398,6 +403,11 @@ The rig restores a position only after a home step. A unit change, a
 loss, or an end of a move with no good angle stores the position as
 not known.
 
+The rig sends the boot event before MQTT is connected. The publish
+queue keeps the records until the connection comes up (16 records).
+Thus the broker gets the event after `rig/online true`, also after a
+power loss with no USB (ticket #41).
+
 ### Bench check of the AS5600
 
 1. Send `status`. Make sure that `"magnet":"ok"`.
@@ -412,6 +422,23 @@ stopped after 73 microsteps with a loss of −66. In the rig, the magnet
 was 1.5 mm from the chip and the status showed `none`: the angle moved
 only 55 % of the real turn. The spool tube nose was made 0.75 mm longer
 (about 0.75 mm gap). Do the check again after the new tube is printed.
+
+**Bench result, 2026-12-08 (`bench1`, 42HS60 on unit 2).** With the
+Ø5.9 × 2.5 mm magnet and the printed bushing, `magnet` was `ok`. Four
+moves of 6000 microsteps changed the angle by 1023, 1017, 1026 and 1024
+counts. After one revolution the angle was 3 counts from the start.
+The backlash was approximately 53 microsteps (9 counts). With the
+tolerance at 64, each reversal stopped with a false loss. At 128, the
+moves had no false loss:
+
+| Load | StealthChop | SpreadCycle |
+|---|---|---|
+| None | 100 µs | 60 µs (40 µs: lag more than 128, no lost step) |
+| Container with approximately 0.75 L | 90 µs (80 µs: real lost steps) | 50 µs (40 µs: lag more than 128, no lost step) |
+
+To find a real lost step after a loss, move back slowly to a known
+position and compare the angle. The test with the full 5 L is not
+done.
 
 ## Network (Wi-Fi and MQTT)
 

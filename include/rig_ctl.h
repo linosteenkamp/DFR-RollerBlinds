@@ -95,8 +95,11 @@ typedef struct {
 #define RIG_TEMP_LIMIT_MAX_C 100
 
 /* The lost-step check (spec, "Lost-step detection"). The baseline step
- * (ticket #38) sets the tolerance later. */
-#define RIG_TOL_DEFAULT  64      /* microsteps, about 11 counts */
+ * (ticket #38) sets the tolerance later. The default is above the
+ * backlash (approximately 53 microsteps) and the lag in a ramp: at 64,
+ * each reversal stopped with a false loss (bench, 2026-12-08). One
+ * motor stall is 32 microsteps, and a real stall is a series of stalls. */
+#define RIG_TOL_DEFAULT  128     /* microsteps, about 22 counts */
 #define RIG_TOL_MIN      6       /* one count */
 #define RIG_TOL_MAX      24000   /* one output revolution */
 
