@@ -20,6 +20,8 @@
 #define KEY_RUN_HM  "run_hm"
 #define KEY_RUN_POS "run_pos"
 #define KEY_RUN_RAW "run_raw"
+#define KEY_WEIGHT  "weight"
+#define KEY_PAD     "pad"
 
 esp_err_t rig_store_init(void)
 {
@@ -149,6 +151,66 @@ esp_err_t rig_store_save_run(const rig_run_t *run)
     if (err == ESP_OK) err = nvs_set_i32(h, KEY_RUN_POS, run->pos);
     if (err == ESP_OK) err = nvs_set_u16(h, KEY_RUN_RAW, run->raw);
     if (err == ESP_OK && !run->moving) err = nvs_set_u8(h, KEY_RUN_MV, 0);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err;
+}
+
+static int32_t load_i32(const char *key)
+{
+    nvs_handle_t h;
+    int32_t v = 0;
+    if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return 0;
+    if (nvs_get_i32(h, key, &v) != ESP_OK) v = 0;
+    nvs_close(h);
+    return v;
+}
+
+static esp_err_t save_i32(const char *key, int32_t v)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_i32(h, key, v);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err;
+}
+
+int32_t rig_store_load_weight(void) { return load_i32(KEY_WEIGHT); }
+esp_err_t rig_store_save_weight(int32_t grams) { return save_i32(KEY_WEIGHT, grams); }
+int32_t rig_store_load_pad(void) { return load_i32(KEY_PAD); }
+esp_err_t rig_store_save_pad(int32_t mm) { return save_i32(KEY_PAD, mm); }
+
+/* "ud1", "ud2" */
+static void ud_key(uint8_t unit, char key[8])
+{
+    snprintf(key, 8, "ud%u", (unsigned)unit);
+}
+
+void rig_store_load_unit_data(uint8_t unit, rig_unit_data_t *data)
+{
+    *data = (rig_unit_data_t){ 0 };
+    nvs_handle_t h;
+    char key[8];
+    ud_key(unit, key);
+    if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return;
+    size_t len = sizeof *data;
+    esp_err_t err = nvs_get_blob(h, key, data, &len);
+    nvs_close(h);
+    if (err != ESP_OK || len != sizeof *data || data->version != RIG_UNIT_DATA_VERSION ||
+        data->log_next >= RIG_FAULT_LOG || data->log_count > RIG_FAULT_LOG)
+        *data = (rig_unit_data_t){ 0 };
+}
+
+esp_err_t rig_store_save_unit_data(uint8_t unit, const rig_unit_data_t *data)
+{
+    nvs_handle_t h;
+    char key[8];
+    ud_key(unit, key);
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_blob(h, key, data, sizeof *data);
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
     return err;

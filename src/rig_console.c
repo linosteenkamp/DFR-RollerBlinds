@@ -20,7 +20,7 @@
 
 static const char *TAG = "RIG_CON";
 
-#define OUT_LINE_LEN 640   /* a reply text can become 6 times longer in JSON */
+#define OUT_LINE_LEN 840   /* the topic and PUB_JSON_LEN of rig_net.c, and LF */
 #define OUT_DEPTH    16
 
 static QueueHandle_t s_cmd_q;

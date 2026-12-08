@@ -25,6 +25,26 @@ typedef struct {
     uint16_t raw;      /* the AS5600 angle at the end of the move */
 } rig_run_t;
 
+/* The fault log of a unit: a ring of the last entries. */
+#define RIG_FAULT_LOG 32
+
+/* The data of one unit in NVS (one blob): the baselines and the summary.
+ * The adapter stores it with a version. A blob of another version or size
+ * loads as all zero. */
+#define RIG_UNIT_DATA_VERSION 1
+typedef struct {
+    uint32_t     version;
+    bool         has_baseline;   /* the baseline step was done */
+    int32_t      baseline_peak;  /* its largest normal difference, microsteps */
+    bool         has_backlash;   /* a backlash measurement was done */
+    int32_t      backlash_base;  /* the first backlash measurement, microsteps */
+    rig_totals_t totals;
+    int8_t       last_dir;       /* the direction of the last move: +1, -1, 0 = none */
+    uint8_t      log_next;       /* the next entry to write */
+    uint8_t      log_count;      /* the entries in the log, up to RIG_FAULT_LOG */
+    rig_fault_t  log[RIG_FAULT_LOG];
+} rig_unit_data_t;
+
 typedef int rig_err_t;   /* 0 = OK; carries esp_err_t values unchanged */
 #define RIG_OK 0
 
@@ -55,6 +75,15 @@ typedef struct {
     void (*enc_arm)(int32_t tolerance);
     void (*enc_disarm)(void);
     bool (*enc_read)(uint16_t *raw, rig_magnet_t *magnet);
+    /* The largest |difference| of the last armed move, in microsteps;
+     * -1 = the move had no good sample. */
+    int32_t (*enc_peak)(void);
+    /* The time in UTC seconds; 0 = SNTP did not set the clock. */
+    uint32_t (*now_s)(void);
+    /* more storage */
+    rig_err_t (*save_weight)(int32_t grams);
+    rig_err_t (*save_pad)(int32_t mm);
+    rig_err_t (*save_unit_data)(uint8_t unit, const rig_unit_data_t *data);
 } rig_ports_t;
 
 typedef struct {
@@ -67,6 +96,9 @@ typedef struct {
     int32_t  tolerance[2];     /* from NVS, for each unit; 0 = RIG_TOL_DEFAULT */
     bool     run_valid;        /* NVS has a run state */
     rig_run_t run;             /* the run state from NVS */
+    int32_t  weight_g;         /* from NVS; 0 = not set */
+    int32_t  pad_mm;           /* from NVS; 0 = RIG_PAD_DEFAULT_MM */
+    rig_unit_data_t data[2];   /* from NVS, for each unit; all zero = none */
 } rig_config_t;
 
 /* The driver settings of the test rig (spec, "Driver settings"). */
@@ -102,6 +134,35 @@ typedef struct {
 #define RIG_TOL_DEFAULT  128     /* microsteps, about 22 counts */
 #define RIG_TOL_MIN      6       /* one count */
 #define RIG_TOL_MAX      24000   /* one output revolution */
+#define RIG_STALL_STEPS  32      /* one motor stall: 4 full steps at 1/8 microstep */
+
+/* The weight and the pad (spec, "Units and weights", "Procedures"). */
+#define RIG_WEIGHT_MAX_G   20000   /* `weight` accepts 0 to 20 kg */
+#define RIG_PAD_DEFAULT_MM 1600    /* the floor pad, 1.6 m below position 0 */
+#define RIG_PAD_MIN_MM     100
+#define RIG_PAD_MAX_MM     1750    /* the move to the pad must be less than the hard cap */
+#define RIG_PAD_EXTRA_MM   10      /* lower this much more, so that the cord is slack */
+/* The cord length for each output revolution: the tube is 32 mm and the
+ * cord is 2 mm, so the centre of the cord is on a 34 mm diameter. */
+#define RIG_CORD_UM_PER_REV 106814
+
+/* The procedures. Their transfer moves use RIG_PROC_TOL: it is more than
+ * the backlash and the lag in a ramp, but it finds a tooth jump (133 or
+ * 400 microsteps) and a series of stalls. */
+#define RIG_PROC_TOL       256
+#define RIG_PROC_US        300     /* the transfer moves */
+#define RIG_BASE_CYCLES    3       /* baseline: cycles of 2 revolutions down and up */
+#define RIG_BASE_SWING     48000
+#define RIG_BL_REPEATS     3       /* backlash: repeats; each is a move up and a move down */
+#define RIG_BL_SWING       1200    /* the measurement move, about 5 mm of cord */
+#define RIG_BL_US          1000    /* slow, so that the lag is not in the value */
+#define RIG_SUM_SAVE_S     600     /* save the summary after this much motor time */
+
+typedef enum {
+    RIG_PROC_NONE,
+    RIG_PROC_BASELINE,
+    RIG_PROC_BACKLASH,
+} rig_proc_t;
 
 typedef enum {
     RIG_HOME_NONE,      /* no home step */
@@ -118,6 +179,7 @@ typedef struct {
     int32_t      move_from;    /* the current move */
     int32_t      move_target;
     uint32_t     move_interval_us;
+    int32_t      move_tol;     /* the loss tolerance of the current move */
     bool         stop_sent;    /* a stop of the current move was requested */
     uint8_t      unit;         /* the installed unit; 0 = not set */
     rig_drv_t    drv;
@@ -154,6 +216,18 @@ typedef struct {
     bool         boot_checked; /* the interrupted-run check is done */
     bool         run_valid;    /* from the config, for the boot check */
     rig_run_t    run;
+    /* the weight, the pad and the data of each unit */
+    int32_t      weight_g;
+    int32_t      pad_mm;
+    rig_unit_data_t ud[2];
+    uint32_t     ud_saved_run_s[2];   /* run_s at the last save */
+    /* a procedure (baseline or backlash) */
+    rig_proc_t   proc;
+    uint8_t      proc_step;    /* the number of moves that ended */
+    bool         proc_abort;   /* stop, a fault, a loss or the limit ended it */
+    int32_t      proc_start;   /* the position at the start */
+    int32_t      proc_peak[2 * RIG_BL_REPEATS];
+    int32_t      proc_max;     /* baseline: the largest peak */
 } rig_t;
 
 /* The motor and IRUN of a unit (1-based), or NULL for a unit that is not

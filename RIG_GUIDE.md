@@ -16,9 +16,10 @@ no Zigbee and no keypad. It uses the same `motion`, `ramp` and
 The rig firmware has the serial console, the driver UART (ticket #33),
 the unit selection, the hold rules, Wi-Fi and MQTT (ticket #36), and the
 top limit switch with the home step (ticket #35), the temperature and
-driver-prewarning pauses (ticket #37), and the AS5600 lost-step check
-with the interrupted-run check (ticket #34). The test profiles come in
-later tickets.
+driver-prewarning pauses (ticket #37), the AS5600 lost-step check
+with the interrupted-run check (ticket #34), and the weight, the
+baseline step, the backlash measurement and the summary of each unit
+(ticket #38). The test profiles come in later tickets.
 
 The firmware writes the TMC2209 registers through UART and reads them
 back. After a move, the driver stays enabled at the hold current
@@ -176,6 +177,11 @@ shows what you type (`monitor_echo = yes`).
 | `home` | Find the top limit switch, and set position 0. Refer to [The home step](#the-home-step). |
 | `tolerance <microsteps>` | Set the lost-step tolerance of the installed unit, 6 to 24 000. NVS keeps it. The default is 128. Refer to [Lost steps](#lost-steps). |
 | `temp <pause_c> <resume_c>` | Set the limits of the temperature pause, in °C, until the next reset. The default is `temp 65 55`. Refer to [The pause](#the-pause). |
+| `weight <kg>` | Set the load on the cord, 0 to 20 kg, for example `weight 4` or `weight 0.75`. NVS keeps it. Each record carries it. |
+| `pad <mm>` | Set the depth of the floor pad below position 0, 100 to 1750 mm. NVS keeps it. The default is 1600. |
+| `baseline` | Measure the normal difference and set the tolerance of the unit. Refer to [The baseline step](#the-baseline-step). |
+| `backlash` | Measure the backlash with the load on the pad. Refer to [The backlash measurement](#the-backlash-measurement). |
+| `summary` | Send the totals and the fault log of the unit. Refer to [The summary](#the-summary). |
 
 The ramp is the same as on the blind: the first step is at 500 µs, and
 the acceleration has 800 steps. At 1/8 microstep through the 1:15
@@ -440,6 +446,101 @@ To find a real lost step after a loss, move back slowly to a known
 position and compare the angle. The test with the full 5 L is not
 done.
 
+### The baseline step
+
+The baseline step measures the normal difference between the angle and
+the steps, and sets the tolerance from it (spec, stories 27 to 29).
+
+1. Hang the heaviest weight of the next test.
+2. Send `weight <kg>` with that weight.
+3. Send `home`.
+4. Send `baseline`.
+
+The rig does 3 cycles of 2 revolutions down and up at 300 µs. Then it
+sets the tolerance to the largest difference plus 2 counts (12
+microsteps). NVS keeps the tolerance for the unit. The record
+`rig/<unit>/baseline` gives the result:
+
+- `peak`: the largest difference, in microsteps.
+- `tolerance`: the new tolerance.
+- `single_stall`: `true` when the rig always finds one motor stall (32
+  microsteps). This is true only when 32 less `peak` is more than the
+  tolerance.
+
+The status shows `"baseline_required":true` until a unit has a
+baseline. The test profiles (tickets #39 and #40) will not start on
+such a unit. A `tolerance` command after the baseline overrides the
+value.
+
+**CAUTION: Do not use the baseline tolerance for a speed test.** The
+baseline is at 300 µs. At a high speed, the lag in a ramp was more than
+128 microsteps with no lost step (bench, 2026-12-08). Ticket #39 sets
+the tolerance of the speed test.
+
+The moves of a procedure use a tolerance of 256 microsteps. A tooth
+jump (133 or 400 microsteps) or a series of stalls stops the procedure
+with the event `baseline_failed` or `backlash_failed`.
+
+### The backlash measurement
+
+The backlash measurement puts the container on the floor pad, so that
+the cord is slack (spec, stories 35 to 37).
+
+1. Put the soft pad under the container.
+2. Make sure that `pad` is the distance from position 0 to the pad.
+3. Send `home`.
+4. Send `backlash`.
+
+The rig lowers the container to the pad depth and 10 mm more, at 300
+µs. Then it does 3 repeats of a slow move up and a slow move down, 1200
+microsteps each, at 1000 µs. Each move starts with a reversal. The
+motor turns through the gap before the output moves, so the largest
+difference of the move is the backlash. These moves have no loss check.
+Then the rig winds the container back up to the start position.
+
+The record `rig/<unit>/backlash` gives the result:
+
+- `values`: the 3 repeats, in microsteps. Each is the mean of the move
+  up and the move down.
+- `mean` and `spread` (the largest value less the smallest).
+- `baseline`: the first good measurement of the unit. NVS keeps it.
+- `ratio`: `mean` divided by `baseline`.
+- `load_on`: `true` when the mean is less than 2 counts. Then the load
+  probably still hangs, and the value is not a backlash. Make `pad`
+  larger.
+- `saturated`: `true` when a value got to the length of the move. Then
+  the backlash can be larger than the value.
+
+A result with `load_on` or `saturated` does not become the baseline.
+On the bench of 2026-12-08, the backlash of the 42HS60 unit with no
+load was approximately 53 microsteps.
+
+The rig converts the pad depth with 106.8 mm of cord for each
+revolution (the cord on the 32 mm tube). More layers of cord on the
+tube make each revolution longer.
+
+### The summary
+
+NVS keeps a summary for each unit. The two units never mix.
+
+- `starts`: the moves started.
+- `reversals`: the moves in the other direction from the move before.
+- `cycles`: the wear-test cycles (ticket #40).
+- `revs`: the output revolutions.
+- `run_h`: the hours with the motor in motion.
+- `faults`: the entries added to the fault log.
+
+The status shows these totals. The fault log keeps the last 32
+entries: each `loss`, `driver_fault`, `driver_down`, `limit_fault`,
+`interrupted_run`, `home_failed` and `procedure_failed`. Each entry has
+the time from SNTP (`t`, UTC seconds; 0 before SNTP set the clock), the
+kind (`k`) and a value (`v`). The rig saves the summary at each fault,
+after each 10 minutes of motor time, and at a unit change.
+
+`summary` sends the fault log in up to 4 records `rig/<unit>/summary`,
+with 8 entries in each, the oldest first. Each record has the totals,
+`part` and `parts`.
+
 ## Network (Wi-Fi and MQTT)
 
 The rig takes commands from MQTT and sends its records to the Mosquitto
@@ -509,9 +610,10 @@ engaged on the U.FL connector. On 2026-12-06 the rig found no network
 at all until the antenna was installed again. The ESP32-C6 uses only
 2.4 GHz.
 
-When Wi-Fi or the broker stops, the rig continues. It drops the records
-that it cannot send, and it connects again when the network returns.
-The serial console continues to show all the records.
+When Wi-Fi or the broker stops, the rig continues. It keeps the
+records in a queue of 16, and sends them when the network returns.
+When the queue is full, it drops the new records. The serial console
+continues to show all the records.
 
 ### The logger on the Pi
 
@@ -574,10 +676,13 @@ in them.
 
 | Topic | When | Fields |
 |---|---|---|
-| `rig/status` | At each change of state, and for `status` | `state`, `position`, `unit`, `motor`, `driver`, `enabled`, `mode`, `home_required`, `drv_status`, `sg_result`, `limit`, `limit_fault`, `homing`, `temp_c`, `paused`, `angle`, `magnet`, `tolerance` |
-| `rig/<unit>/move` | At the end of each move | `from`, `target`, `end`, `interval_us`, `completed`, `temp_c` |
-| `rig/<unit>/event` | `driver_ready`, `driver_down`, `driver_fault`, `limit_fault`, `home_done`, `home_failed`, `pause`, `resume`, `interrupted_run`, `run_restored` | `event`, `drv_status`, `text` |
-| `rig/<unit>/loss` | At a lost step | `position`, `from`, `target`, `interval_us`, `loss`, `angle`, `tolerance` |
+| `rig/status` | At each change of state, and for `status` | `state`, `position`, `unit`, `motor`, `driver`, `enabled`, `mode`, `home_required`, `drv_status`, `sg_result`, `limit`, `limit_fault`, `homing`, `temp_c`, `paused`, `angle`, `magnet`, `tolerance`, `weight`, `baseline_required`, `procedure`, `starts`, `reversals`, `cycles`, `revs`, `run_h`, `faults` |
+| `rig/<unit>/move` | At the end of each move | `from`, `target`, `end`, `interval_us`, `completed`, `temp_c`, `weight` |
+| `rig/<unit>/event` | `driver_ready`, `driver_down`, `driver_fault`, `limit_fault`, `home_done`, `home_failed`, `pause`, `resume`, `interrupted_run`, `run_restored`, `baseline_failed`, `backlash_failed` | `event`, `drv_status`, `text`, `weight` |
+| `rig/<unit>/loss` | At a lost step | `position`, `from`, `target`, `interval_us`, `loss`, `angle`, `tolerance`, `weight` |
+| `rig/<unit>/baseline` | At the end of a baseline step | `cycles`, `interval_us`, `peak`, `tolerance`, `single_stall`, `weight` |
+| `rig/<unit>/backlash` | At the end of a backlash measurement | `values`, `mean`, `spread`, `baseline`, `ratio`, `pad_mm`, `load_on`, `saturated`, `weight` |
+| `rig/<unit>/summary` | For `summary` | `part`, `parts`, the totals, `log` (`t`, `k`, `v`), `weight` |
 | `rig/reply` | The answer to a command | `ok`, `text` |
 
 An example session:

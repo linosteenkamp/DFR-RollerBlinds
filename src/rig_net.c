@@ -34,7 +34,7 @@ static const char *TAG = "RIG_NET";
 #define PUB_DEPTH     16      /* the records of approximately 1 min with no network */
 #define PUB_WAIT_MS   100     /* the publish task: the interval of the connection check */
 #define PUB_TOPIC_LEN 32
-#define PUB_JSON_LEN  600       /* a reply text can become 6 times longer in JSON */
+#define PUB_JSON_LEN  800       /* the status with the totals; a reply text can become 6 times longer in JSON */
 #define TIME_VALID    1700000000   /* before this, SNTP did not set the clock */
 
 typedef struct {

@@ -133,6 +133,22 @@ static void test_the_sign_reverses_the_angle(void)
     TEST_ASSERT_TRUE(skip_check_sample(&S, 2000 - 512, 3000, &D));
 }
 
+static void test_the_peak_is_the_largest_difference(void)
+{
+    skip_check_start(&S, 100, 0, 24000, 1);
+    TEST_ASSERT_EQUAL_INT32(0, S.peak);
+    /* The steps go 300 with no output movement (a gap), then the output
+     * follows: the peak stays at the gap. */
+    for (int32_t p = 10; p <= 300; p += 10) (void)skip_check_sample(&S, 100, p, &D);
+    TEST_ASSERT_INT32_WITHIN(6, 300, S.peak);
+    for (int32_t p = 310; p <= 2000; p += 10)
+        (void)skip_check_sample(&S, raw_at(100, p - 300, 1), p, &D);
+    TEST_ASSERT_INT32_WITHIN(6, 300, S.peak);
+    /* A new start clears it. */
+    skip_check_start(&S, 100, 0, 24000, 1);
+    TEST_ASSERT_EQUAL_INT32(0, S.peak);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -147,5 +163,6 @@ int main(void)
     RUN_TEST(test_a_loss_in_the_other_direction);
     RUN_TEST(test_noise_of_one_count_is_not_a_loss);
     RUN_TEST(test_the_sign_reverses_the_angle);
+    RUN_TEST(test_the_peak_is_the_largest_difference);
     return UNITY_END();
 }

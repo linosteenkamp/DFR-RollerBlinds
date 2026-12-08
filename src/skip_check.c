@@ -29,6 +29,7 @@ void skip_check_start(skip_check_t *s, uint16_t raw, int32_t steps,
     s->turns_counts = 0;
     s->tolerance    = tolerance;
     s->sign         = sign < 0 ? -1 : 1;
+    s->peak         = 0;
 }
 
 bool skip_check_sample(skip_check_t *s, uint16_t raw, int32_t steps, int32_t *diff)
@@ -39,5 +40,6 @@ bool skip_check_sample(skip_check_t *s, uint16_t raw, int32_t steps, int32_t *di
     int32_t by_steps = steps - s->start_steps;
     *diff = by_angle - by_steps;
     int32_t mag = *diff < 0 ? -*diff : *diff;
+    if (mag > s->peak) s->peak = mag;
     return mag > s->tolerance;
 }

@@ -986,7 +986,7 @@ static void test_a_move_record_has_the_unit(void)
 
 /* ======================= rig_record ======================= */
 
-static char J[512];
+static char J[1024];
 
 static void test_record_topics(void)
 {
@@ -1011,13 +1011,13 @@ static void test_record_topics(void)
 
 static void test_record_event_json(void)
 {
-    rig_record_t r = { .topic = RIG_TOPIC_EVENT, .unit = 1,
+    rig_record_t r = { .topic = RIG_TOPIC_EVENT, .unit = 1, .weight_g = 754,
                        .event = { .name = "driver_fault", .drv_status = 0x2,
                                   .text = "overtemperature (ot)" } };
     TEST_ASSERT_TRUE(rig_record_json(&r, J, sizeof J) > 0);
     TEST_ASSERT_EQUAL_STRING(
         "{\"event\":\"driver_fault\",\"drv_status\":\"0x00000002\","
-        "\"text\":\"overtemperature (ot)\"}", J);
+        "\"text\":\"overtemperature (ot)\",\"weight\":0.75}", J);
 }
 
 static void test_record_move_json(void)
@@ -1028,11 +1028,11 @@ static void test_record_move_json(void)
     TEST_ASSERT_TRUE(rig_record_json(&r, J, sizeof J) > 0);
     TEST_ASSERT_EQUAL_STRING(
         "{\"from\":0,\"target\":-1000,\"end\":-998,\"interval_us\":150,\"completed\":false,"
-        "\"temp_c\":null}", J);
+        "\"temp_c\":null,\"weight\":0.00}", J);
     r.move.temp_valid = true;
     r.move.temp_c10 = -5;
     TEST_ASSERT_TRUE(rig_record_json(&r, J, sizeof J) > 0);
-    TEST_ASSERT_NOT_NULL(strstr(J, "\"temp_c\":-0.5}"));
+    TEST_ASSERT_NOT_NULL(strstr(J, "\"temp_c\":-0.5,"));
 }
 
 static void test_record_status_json(void)
@@ -1045,7 +1045,12 @@ static void test_record_status_json(void)
                                    .drv_status = 0x80000000u, .sg_result = 42,
                                    .temp_valid = true, .temp_c10 = 234,
                                    .paused = true, .angle = 3071,
-                                   .magnet = RIG_MAG_OK, .tolerance = 64 } };
+                                   .magnet = RIG_MAG_OK, .tolerance = 64,
+                                   .baseline_required = true, .procedure = "baseline",
+                                   .totals = { .starts = 12, .reversals = 5, .cycles = 0,
+                                               .faults = 2, .run_s = 5400,
+                                               .steps = 60000 } } };
+    r.weight_g = 4000;
     TEST_ASSERT_TRUE(rig_record_json(&r, J, sizeof J) > 0);
     TEST_ASSERT_EQUAL_STRING(
         "{\"state\":\"moving\",\"position\":6123,\"unit\":1,\"motor\":\"17HS4401\","
@@ -1053,7 +1058,9 @@ static void test_record_status_json(void)
         "\"home_required\":true,\"drv_status\":\"0x80000000\",\"sg_result\":42,"
         "\"limit\":\"closed\",\"limit_fault\":false,\"homing\":false,"
         "\"temp_c\":23.4,\"paused\":true,\"angle\":3071,\"magnet\":\"ok\","
-        "\"tolerance\":64}", J);
+        "\"tolerance\":64,\"weight\":4.00,\"baseline_required\":true,"
+        "\"procedure\":\"baseline\",\"starts\":12,\"reversals\":5,\"cycles\":0,"
+        "\"revs\":2.5,\"run_h\":1.50,\"faults\":2}", J);
 }
 
 static void test_record_reply_json_escapes_the_text(void)
@@ -1687,7 +1694,407 @@ static void test_record_loss_json(void)
     TEST_ASSERT_EQUAL_STRING("rig/1/loss", J);
     TEST_ASSERT_TRUE(rig_record_json(&r, J, sizeof J) > 0);
     TEST_ASSERT_EQUAL_STRING("{\"position\":9000,\"from\":0,\"target\":24000,\"interval_us\":150,"
-                             "\"loss\":-133,\"angle\":77,\"tolerance\":64}", J);
+                             "\"loss\":-133,\"angle\":77,\"tolerance\":64,\"weight\":0.00}", J);
+}
+
+/* ======================= #38: weight, summary, baseline, backlash ======================= */
+
+static void cmd_num(rig_cmd_type_t t, int32_t v)
+{
+    rig_event_t e = { .type = RIG_EVT_CMD, .cmd = { .type = t, .steps = v } };
+    rig_handle(&R, &e);
+}
+
+/* Boot, unit 1, driver ready, and homed at position -2400. */
+static void boot_homed(void)
+{
+    boot();
+    R.home_required = false;     /* as after a home step (ticket #35) */
+    R.pos = -2400;
+    F.n = 0;
+}
+
+/* End the current move at its target, with this peak from the sampler. */
+static void finish(int32_t peak)
+{
+    const frec_t *m = f_last(F_MOTION_START);
+    TEST_ASSERT_NOT_NULL(m);
+    F.peak = peak;
+    done(m->to, true);
+}
+
+static void test_parse_weight_pad_and_the_procedures(void)
+{
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("weight 4"));
+    TEST_ASSERT_EQUAL(RIG_CMD_WEIGHT, P.type);
+    TEST_ASSERT_EQUAL_INT32(4000, P.steps);
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("weight 0.75"));
+    TEST_ASSERT_EQUAL_INT32(750, P.steps);
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("weight 1.125"));
+    TEST_ASSERT_EQUAL_INT32(1125, P.steps);
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("weight -1"));
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("weight 1.2345"));
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("weight 1."));
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("weight .5"));
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("weight 4kg"));
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("weight"));
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("pad 1600"));
+    TEST_ASSERT_EQUAL(RIG_CMD_PAD, P.type);
+    TEST_ASSERT_EQUAL_INT32(1600, P.steps);
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("pad"));
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("baseline"));
+    TEST_ASSERT_EQUAL(RIG_CMD_BASELINE, P.type);
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("backlash"));
+    TEST_ASSERT_EQUAL(RIG_CMD_BACKLASH, P.type);
+    TEST_ASSERT_EQUAL(RIG_PARSE_OK, parse("summary"));
+    TEST_ASSERT_EQUAL(RIG_CMD_SUMMARY, P.type);
+    TEST_ASSERT_EQUAL(RIG_PARSE_ERROR, parse("summary 1"));
+}
+
+static void test_weight_is_saved_and_each_record_carries_it(void)
+{
+    boot();
+    cmd_num(RIG_CMD_WEIGHT, 4000);
+    assert_reply(true, "4000 g");
+    TEST_ASSERT_EQUAL_INT32(4000, f_last(F_SAVE_WEIGHT)->num);
+    TEST_ASSERT_EQUAL_INT32(4000, f_last_topic(RIG_TOPIC_STATUS)->rec.weight_g);
+    cmd_move(1000, 300);
+    done(1000, true);
+    TEST_ASSERT_EQUAL_INT32(4000, f_last_topic(RIG_TOPIC_MOVE)->rec.weight_g);
+    cmd_num(RIG_CMD_WEIGHT, RIG_WEIGHT_MAX_G + 1);
+    assert_reply(false, "weight");
+    TEST_ASSERT_EQUAL_INT32(4000, R.weight_g);
+    /* The weight comes back from NVS at boot. */
+    fake_reset();
+    rig_config_t c = CFG;
+    c.weight_g = 750;
+    rig_init(&R, &FAKE_PORTS, &c);
+    cmd(RIG_CMD_STATUS);
+    TEST_ASSERT_EQUAL_INT32(750, f_last_topic(RIG_TOPIC_STATUS)->rec.weight_g);
+}
+
+static void test_pad_is_saved_and_checked(void)
+{
+    boot();
+    TEST_ASSERT_EQUAL_INT32(RIG_PAD_DEFAULT_MM, R.pad_mm);
+    cmd_num(RIG_CMD_PAD, 1200);
+    assert_reply(true, "1200 mm");
+    TEST_ASSERT_EQUAL_INT32(1200, f_last(F_SAVE_PAD)->num);
+    cmd_num(RIG_CMD_PAD, RIG_PAD_MAX_MM + 1);
+    assert_reply(false, "pad");
+    TEST_ASSERT_EQUAL_INT32(1200, R.pad_mm);
+}
+
+static void test_the_summary_counts_starts_reversals_steps_and_time(void)
+{
+    boot();
+    cmd_move(24000, 300);
+    tick(); tick();               /* 2 s in motion */
+    done(24000, true);
+    tick();                       /* idle: no time */
+    cmd_move(12000, 300);         /* the same direction: no reversal */
+    done(36000, true);
+    cmd_move(-6000, 300);         /* a reversal */
+    done(30000, true);
+    const rig_totals_t *t = &R.ud[0].totals;
+    TEST_ASSERT_EQUAL_UINT32(3, t->starts);
+    TEST_ASSERT_EQUAL_UINT32(1, t->reversals);
+    TEST_ASSERT_EQUAL_UINT64(42000, t->steps);
+    TEST_ASSERT_EQUAL_UINT32(2, t->run_s);
+    /* The status shows the totals of the unit. */
+    cmd(RIG_CMD_STATUS);
+    TEST_ASSERT_EQUAL_UINT32(3, f_last_topic(RIG_TOPIC_STATUS)->rec.status.totals.starts);
+    TEST_ASSERT_TRUE(f_last_topic(RIG_TOPIC_STATUS)->rec.status.baseline_required);
+}
+
+static void test_the_summary_is_saved_after_600_s_of_motion(void)
+{
+    boot();
+    cmd_move(24000, 300);
+    rig_event_t te = { .type = RIG_EVT_TEMP, .temp = { .valid = true, .c10 = 250 } };
+    for (int i = 0; i < RIG_SUM_SAVE_S - 1; i++) { rig_handle(&R, &te); tick(); }
+    done(24000, true);
+    TEST_ASSERT_EQUAL_INT(0, f_count(F_SAVE_UD));
+    cmd_move(-24000, 300);
+    tick();
+    done(0, true);
+    TEST_ASSERT_EQUAL_INT(1, f_count(F_SAVE_UD));
+    TEST_ASSERT_EQUAL_UINT8(1, f_last(F_SAVE_UD)->unit);
+    TEST_ASSERT_EQUAL_UINT32(RIG_SUM_SAVE_S, f_last(F_SAVE_UD)->ud.totals.run_s);
+    TEST_ASSERT_EQUAL_UINT32(RIG_UNIT_DATA_VERSION, f_last(F_SAVE_UD)->ud.version);
+}
+
+static void test_a_fault_goes_in_the_log_and_is_saved_at_once(void)
+{
+    boot();
+    F.now = 1765190000;
+    cmd_move(24000, 150);
+    rig_event_t e = { .type = RIG_EVT_LOSS, .loss = { .diff = -134, .steps = 9000, .raw = 7 } };
+    rig_handle(&R, &e);
+    const rig_unit_data_t *d = &R.ud[0];
+    TEST_ASSERT_EQUAL_UINT32(1, d->totals.faults);
+    TEST_ASSERT_EQUAL_UINT8(1, d->log_count);
+    TEST_ASSERT_EQUAL_UINT8(RIG_FLT_LOSS, d->log[0].kind);
+    TEST_ASSERT_EQUAL_INT32(-134, d->log[0].value);
+    TEST_ASSERT_EQUAL_UINT32(1765190000, d->log[0].time);
+    TEST_ASSERT_EQUAL_INT(1, f_count(F_SAVE_UD));
+}
+
+static void test_the_fault_log_keeps_the_last_32(void)
+{
+    boot();
+    for (int i = 0; i < RIG_FAULT_LOG + 5; i++) {
+        cmd_move(1000, 300);
+        rig_event_t e = { .type = RIG_EVT_LOSS, .loss = { .diff = 200 + i } };
+        rig_handle(&R, &e);
+        done(R.pos + 500, false);
+    }
+    const rig_unit_data_t *d = &R.ud[0];
+    TEST_ASSERT_EQUAL_UINT32(RIG_FAULT_LOG + 5, d->totals.faults);
+    TEST_ASSERT_EQUAL_UINT8(RIG_FAULT_LOG, d->log_count);
+    /* summary: 4 parts, the oldest kept entry first. */
+    F.n = 0;
+    cmd(RIG_CMD_SUMMARY);
+    TEST_ASSERT_EQUAL_INT(4, f_count_topic(RIG_TOPIC_SUMMARY));
+    const frec_t *first = NULL;
+    for (int i = 0; i < F.n; i++)
+        if (F.rec[i].what == F_PUBLISH && F.rec[i].rec.topic == RIG_TOPIC_SUMMARY) { first = &F.rec[i]; break; }
+    TEST_ASSERT_EQUAL_UINT8(1, first->rec.summary.part);
+    TEST_ASSERT_EQUAL_UINT8(4, first->rec.summary.parts);
+    TEST_ASSERT_EQUAL_UINT8(8, first->rec.summary.n);
+    TEST_ASSERT_EQUAL_INT32(205, first->rec.summary.log[0].value);
+    const frec_t *last = f_last_topic(RIG_TOPIC_SUMMARY);
+    TEST_ASSERT_EQUAL_INT32(200 + RIG_FAULT_LOG + 4, last->rec.summary.log[7].value);
+    assert_reply(true, "4 part");
+}
+
+static void test_the_two_units_have_separate_summaries(void)
+{
+    boot();
+    cmd_move(24000, 300);
+    done(24000, true);
+    cmd_unit(2);
+    TEST_ASSERT_EQUAL_UINT8(1, f_last(F_SAVE_UD)->unit);   /* unit 1 saved at the change */
+    tick();                                                /* the driver for unit 2 */
+    cmd_move(-6000, 300);
+    done(18000, true);
+    TEST_ASSERT_EQUAL_UINT32(1, R.ud[0].totals.starts);
+    TEST_ASSERT_EQUAL_UINT32(1, R.ud[1].totals.starts);
+    TEST_ASSERT_EQUAL_UINT32(0, R.ud[1].totals.reversals);
+    TEST_ASSERT_EQUAL_UINT64(6000, R.ud[1].totals.steps);
+}
+
+static void test_a_summary_with_no_faults_is_one_part(void)
+{
+    boot();
+    cmd(RIG_CMD_SUMMARY);
+    TEST_ASSERT_EQUAL_INT(1, f_count_topic(RIG_TOPIC_SUMMARY));
+    TEST_ASSERT_EQUAL_UINT8(0, f_last_topic(RIG_TOPIC_SUMMARY)->rec.summary.n);
+    rig_record_t r = f_last_topic(RIG_TOPIC_SUMMARY)->rec;
+    TEST_ASSERT_TRUE(rig_record_json(&r, J, sizeof J) > 0);
+    TEST_ASSERT_NOT_NULL(strstr(J, "\"part\":1,\"parts\":1,"));
+    TEST_ASSERT_NOT_NULL(strstr(J, "\"log\":[]"));
+}
+
+static void test_baseline_needs_a_home_step(void)
+{
+    boot();
+    cmd(RIG_CMD_BASELINE);
+    assert_reply(false, "home");
+    TEST_ASSERT_EQUAL_INT(0, f_count(F_MOTION_START));
+}
+
+static void test_baseline_sets_the_tolerance_from_the_largest_difference(void)
+{
+    boot_homed();
+    cmd(RIG_CMD_BASELINE);
+    assert_reply(true, "baseline");
+    const int32_t peaks[6] = { 6, 12, 18, 6, 12, 6 };
+    for (int i = 0; i < 6; i++) {
+        const frec_t *m = f_last(F_MOTION_START);
+        TEST_ASSERT_EQUAL_INT32(i % 2 ? -2400 : -2400 - RIG_BASE_SWING, m->to);
+        TEST_ASSERT_EQUAL_UINT32(RIG_PROC_US, m->prof.cruise_us);
+        TEST_ASSERT_EQUAL_INT32(RIG_PROC_TOL, f_last(F_ENC_ARM)->tol);
+        finish(peaks[i]);
+    }
+    TEST_ASSERT_EQUAL_INT(6, f_count(F_MOTION_START));
+    TEST_ASSERT_EQUAL(RIG_PROC_NONE, R.proc);
+    const frec_t *b = f_last_topic(RIG_TOPIC_BASELINE);
+    TEST_ASSERT_NOT_NULL(b);
+    TEST_ASSERT_EQUAL_INT32(18, b->rec.baseline.peak);
+    TEST_ASSERT_EQUAL_INT32(18 + 12, b->rec.baseline.tolerance);   /* + 2 counts */
+    TEST_ASSERT_FALSE(b->rec.baseline.single_stall);   /* 32 - 18 = 14 is not more than 30 */
+    TEST_ASSERT_EQUAL_INT32(30, f_last(F_SAVE_TOL)->tol);
+    TEST_ASSERT_EQUAL_INT32(30, R.tol[0]);
+    TEST_ASSERT_TRUE(R.ud[0].has_baseline);
+    TEST_ASSERT_TRUE(f_last(F_SAVE_UD)->ud.has_baseline);
+    /* The next move uses the new tolerance. */
+    cmd_move(1000, 300);
+    TEST_ASSERT_EQUAL_INT32(30, f_last(F_ENC_ARM)->tol);
+}
+
+static void test_baseline_with_small_differences_finds_a_single_stall(void)
+{
+    boot_homed();
+    cmd(RIG_CMD_BASELINE);
+    for (int i = 0; i < 6; i++) finish(6);
+    const frec_t *b = f_last_topic(RIG_TOPIC_BASELINE);
+    TEST_ASSERT_EQUAL_INT32(18, b->rec.baseline.tolerance);
+    TEST_ASSERT_TRUE(b->rec.baseline.single_stall);    /* 32 - 6 = 26 > 18 */
+}
+
+static void test_a_loss_in_the_baseline_ends_it(void)
+{
+    boot_homed();
+    cmd(RIG_CMD_BASELINE);
+    finish(6);
+    rig_event_t e = { .type = RIG_EVT_LOSS, .loss = { .diff = 300 } };
+    rig_handle(&R, &e);
+    done(-30000, false);
+    TEST_ASSERT_EQUAL(RIG_PROC_NONE, R.proc);
+    TEST_ASSERT_NOT_NULL(f_last_event("baseline_failed"));
+    TEST_ASSERT_NULL(f_last_topic(RIG_TOPIC_BASELINE));
+    TEST_ASSERT_EQUAL_INT32(RIG_TOL_DEFAULT, R.tol[0]);
+    TEST_ASSERT_FALSE(R.ud[0].has_baseline);
+    TEST_ASSERT_EQUAL_INT(2, f_count(F_MOTION_START));
+}
+
+static void test_stop_ends_the_baseline(void)
+{
+    boot_homed();
+    cmd(RIG_CMD_BASELINE);
+    cmd(RIG_CMD_STOP);
+    done(-20000, false);
+    TEST_ASSERT_EQUAL(RIG_PROC_NONE, R.proc);
+    TEST_ASSERT_NOT_NULL(f_last_event("baseline_failed"));
+    TEST_ASSERT_EQUAL_INT(1, f_count(F_MOTION_START));
+}
+
+/* Run the backlash procedure with these 6 measurement peaks. */
+static void run_backlash(const int32_t peaks[6])
+{
+    cmd(RIG_CMD_BACKLASH);
+    assert_reply(true, "backlash");
+    finish(40);                                     /* the lowering */
+    for (int i = 0; i < 6; i++) finish(peaks[i]);   /* the measurement moves */
+    finish(40);                                     /* the lift */
+}
+
+static void test_backlash_lowers_to_the_pad_measures_and_winds_up(void)
+{
+    boot_homed();
+    cmd(RIG_CMD_BACKLASH);
+    const frec_t *m = f_last(F_MOTION_START);
+    /* 1600 + 10 mm of cord on a 34 mm diameter: 1610000 * 24000 / 106814. */
+    TEST_ASSERT_EQUAL_INT32(-361750, m->to);
+    TEST_ASSERT_EQUAL_INT32(RIG_PROC_TOL, f_last(F_ENC_ARM)->tol);
+    finish(40);
+    int32_t base = -361750;
+    for (int i = 0; i < 6; i++) {
+        m = f_last(F_MOTION_START);
+        int32_t want = base + (i % 2 == 0 ? RIG_UP : -RIG_UP) * RIG_BL_SWING;
+        TEST_ASSERT_EQUAL_INT32(want, m->to);
+        TEST_ASSERT_EQUAL_UINT32(RIG_BL_US, m->prof.cruise_us);
+        TEST_ASSERT_EQUAL_INT32(RIG_TOL_MAX, f_last(F_ENC_ARM)->tol);   /* no loss check */
+        base = want;
+        finish(i < 2 ? 50 : (i < 4 ? 56 : 62));
+    }
+    m = f_last(F_MOTION_START);
+    TEST_ASSERT_EQUAL_INT32(-2400, m->to);          /* back up to the start */
+    TEST_ASSERT_EQUAL_INT32(RIG_PROC_TOL, f_last(F_ENC_ARM)->tol);
+    finish(40);
+    const frec_t *b = f_last_topic(RIG_TOPIC_BACKLASH);
+    TEST_ASSERT_NOT_NULL(b);
+    TEST_ASSERT_EQUAL_INT32(50, b->rec.backlash.value[0]);
+    TEST_ASSERT_EQUAL_INT32(56, b->rec.backlash.value[1]);
+    TEST_ASSERT_EQUAL_INT32(62, b->rec.backlash.value[2]);
+    TEST_ASSERT_EQUAL_INT32(56, b->rec.backlash.mean);
+    TEST_ASSERT_EQUAL_INT32(12, b->rec.backlash.spread);
+    TEST_ASSERT_EQUAL_INT32(56, b->rec.backlash.baseline);   /* the first one */
+    TEST_ASSERT_EQUAL_INT32(100, b->rec.backlash.ratio_pct);
+    TEST_ASSERT_FALSE(b->rec.backlash.load_on);
+    TEST_ASSERT_EQUAL(RIG_PROC_NONE, R.proc);
+    TEST_ASSERT_TRUE(f_last(F_SAVE_UD)->ud.has_backlash);
+}
+
+static void test_the_second_backlash_compares_with_the_first(void)
+{
+    boot_homed();
+    const int32_t a[6] = { 50, 50, 50, 50, 50, 50 };
+    run_backlash(a);
+    const int32_t b[6] = { 75, 75, 75, 75, 75, 75 };
+    run_backlash(b);
+    const frec_t *r = f_last_topic(RIG_TOPIC_BACKLASH);
+    TEST_ASSERT_EQUAL_INT32(75, r->rec.backlash.mean);
+    TEST_ASSERT_EQUAL_INT32(50, r->rec.backlash.baseline);
+    TEST_ASSERT_EQUAL_INT32(150, r->rec.backlash.ratio_pct);
+    rig_record_t rec = r->rec;
+    TEST_ASSERT_TRUE(rig_record_json(&rec, J, sizeof J) > 0);
+    TEST_ASSERT_NOT_NULL(strstr(J, "\"values\":[75,75,75],\"mean\":75,\"spread\":0,"
+                                   "\"baseline\":50,\"ratio\":1.50,\"pad_mm\":1600,"));
+}
+
+static void test_a_backlash_near_zero_warns_that_the_load_can_hang(void)
+{
+    boot_homed();
+    const int32_t p[6] = { 6, 0, 6, 0, 0, 6 };
+    run_backlash(p);
+    const frec_t *r = f_last_topic(RIG_TOPIC_BACKLASH);
+    TEST_ASSERT_TRUE(r->rec.backlash.load_on);
+    TEST_ASSERT_FALSE(R.ud[0].has_backlash);   /* not a baseline */
+    TEST_ASSERT_EQUAL_INT32(0, r->rec.backlash.baseline);
+}
+
+static void test_a_backlash_at_the_swing_is_saturated(void)
+{
+    boot_homed();
+    const int32_t p[6] = { 50, 50, RIG_BL_SWING, 50, 50, 50 };
+    run_backlash(p);
+    TEST_ASSERT_TRUE(f_last_topic(RIG_TOPIC_BACKLASH)->rec.backlash.saturated);
+    TEST_ASSERT_FALSE(R.ud[0].has_backlash);
+}
+
+static void test_a_move_with_no_angle_ends_a_procedure(void)
+{
+    boot_homed();
+    cmd(RIG_CMD_BACKLASH);
+    finish(-1);
+    TEST_ASSERT_EQUAL(RIG_PROC_NONE, R.proc);
+    const frec_t *e = f_last_event("backlash_failed");
+    TEST_ASSERT_NOT_NULL(e);
+    TEST_ASSERT_NOT_NULL(strstr(e->rec.event.text, "AS5600"));
+    TEST_ASSERT_EQUAL_UINT8(RIG_FLT_PROCEDURE, R.ud[0].log[0].kind);
+}
+
+static void test_a_procedure_blocks_other_moves_and_shows_in_the_status(void)
+{
+    boot_homed();
+    cmd(RIG_CMD_BASELINE);
+    TEST_ASSERT_EQUAL_STRING("baseline", f_last_topic(RIG_TOPIC_STATUS)->rec.status.procedure);
+    cmd_move(1000, 300);
+    assert_reply(false, "busy");
+    cmd(RIG_CMD_BACKLASH);
+    assert_reply(false, "busy");
+}
+
+static void test_the_unit_data_comes_back_from_nvs(void)
+{
+    fake_reset();
+    rig_config_t c = CFG;
+    c.data[0].has_baseline = true;
+    c.data[0].totals.starts = 77;
+    c.data[0].totals.run_s = 1000;
+    rig_init(&R, &FAKE_PORTS, &c);
+    tick();
+    cmd(RIG_CMD_STATUS);
+    const frec_t *s = f_last_topic(RIG_TOPIC_STATUS);
+    TEST_ASSERT_FALSE(s->rec.status.baseline_required);
+    TEST_ASSERT_EQUAL_UINT32(77, s->rec.status.totals.starts);
+    /* 1000 s at boot is not 600 s since the last save. */
+    cmd_move(1000, 300);
+    tick();
+    done(1000, true);
+    TEST_ASSERT_EQUAL_INT(0, f_count(F_SAVE_UD));
 }
 
 int main(void)
@@ -1814,5 +2221,26 @@ int main(void)
     RUN_TEST(test_a_unit_change_saves_an_unknown_position);
     RUN_TEST(test_status_shows_the_angle_and_the_magnet);
     RUN_TEST(test_record_loss_json);
+    RUN_TEST(test_parse_weight_pad_and_the_procedures);
+    RUN_TEST(test_weight_is_saved_and_each_record_carries_it);
+    RUN_TEST(test_pad_is_saved_and_checked);
+    RUN_TEST(test_the_summary_counts_starts_reversals_steps_and_time);
+    RUN_TEST(test_the_summary_is_saved_after_600_s_of_motion);
+    RUN_TEST(test_a_fault_goes_in_the_log_and_is_saved_at_once);
+    RUN_TEST(test_the_fault_log_keeps_the_last_32);
+    RUN_TEST(test_the_two_units_have_separate_summaries);
+    RUN_TEST(test_a_summary_with_no_faults_is_one_part);
+    RUN_TEST(test_baseline_needs_a_home_step);
+    RUN_TEST(test_baseline_sets_the_tolerance_from_the_largest_difference);
+    RUN_TEST(test_baseline_with_small_differences_finds_a_single_stall);
+    RUN_TEST(test_a_loss_in_the_baseline_ends_it);
+    RUN_TEST(test_stop_ends_the_baseline);
+    RUN_TEST(test_backlash_lowers_to_the_pad_measures_and_winds_up);
+    RUN_TEST(test_the_second_backlash_compares_with_the_first);
+    RUN_TEST(test_a_backlash_near_zero_warns_that_the_load_can_hang);
+    RUN_TEST(test_a_backlash_at_the_swing_is_saturated);
+    RUN_TEST(test_a_move_with_no_angle_ends_a_procedure);
+    RUN_TEST(test_a_procedure_blocks_other_moves_and_shows_in_the_status);
+    RUN_TEST(test_the_unit_data_comes_back_from_nvs);
     return UNITY_END();
 }

@@ -47,6 +47,7 @@ static int32_t        s_tol;
 static bool           s_have;         /* the last read was good */
 static uint16_t       s_raw;
 static rig_magnet_t   s_mag = RIG_MAG_NO_REPLY;
+static int32_t        s_peak = -1;    /* the peak of the current or last armed move */
 
 static void timer_cb(void *arg)
 {
@@ -98,13 +99,20 @@ static void sampler_task(void *pv)
         if (seq != seen_seq) {          /* a new move: this sample sets the offset */
             seen_seq = seq;
             skip_check_start(&sc, raw, steps, tol, s_sign);
+            portENTER_CRITICAL(&s_mux);
+            s_peak = 0;
+            portEXIT_CRITICAL(&s_mux);
             active = true;
             reported = false;
             continue;
         }
         if (!active || reported) continue;
         int32_t diff;
-        if (skip_check_sample(&sc, raw, steps, &diff)) {
+        bool lost = skip_check_sample(&sc, raw, steps, &diff);
+        portENTER_CRITICAL(&s_mux);
+        s_peak = sc.peak;
+        portEXIT_CRITICAL(&s_mux);
+        if (lost) {
             rig_event_t ev = { .type = RIG_EVT_LOSS,
                                .loss = { .diff = diff, .steps = steps, .raw = raw } };
             /* At the front: the dispatcher stops the motor at once. */
@@ -119,6 +127,7 @@ void rig_enc_arm(int32_t tolerance)
     s_tol = tolerance;
     s_arm_seq++;
     s_armed = true;
+    s_peak = -1;          /* no sample of this move yet */
     portEXIT_CRITICAL(&s_mux);
 }
 
@@ -127,6 +136,14 @@ void rig_enc_disarm(void)
     portENTER_CRITICAL(&s_mux);
     s_armed = false;
     portEXIT_CRITICAL(&s_mux);
+}
+
+int32_t rig_enc_peak(void)
+{
+    portENTER_CRITICAL(&s_mux);
+    int32_t p = s_peak;
+    portEXIT_CRITICAL(&s_mux);
+    return p;
 }
 
 bool rig_enc_read(uint16_t *raw, rig_magnet_t *magnet)

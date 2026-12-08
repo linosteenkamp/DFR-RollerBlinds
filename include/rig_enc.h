@@ -26,5 +26,8 @@ esp_err_t rig_enc_init(int gpio_sda, int gpio_scl, int8_t sign, QueueHandle_t q)
 void rig_enc_arm(int32_t tolerance);
 void rig_enc_disarm(void);
 bool rig_enc_read(uint16_t *raw, rig_magnet_t *magnet);
+/* The largest |difference| of the last armed move, in microsteps; -1 =
+ * the move had no good sample. */
+int32_t rig_enc_peak(void);
 
 #endif /* RIG_ENC_H */

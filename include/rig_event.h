@@ -22,6 +22,11 @@ typedef enum {
     RIG_CMD_HOME,     /* home: find the top limit switch, and set position 0 */
     RIG_CMD_TEMP,     /* temp <pause_c> <resume_c>: the limits until the next reset */
     RIG_CMD_TOLERANCE,/* tolerance <microsteps>: the loss limit of the unit (NVS) */
+    RIG_CMD_WEIGHT,   /* weight <kg>: the load on the cord (NVS) */
+    RIG_CMD_PAD,      /* pad <mm>: the depth of the floor pad below position 0 (NVS) */
+    RIG_CMD_BASELINE, /* baseline: measure the normal difference, set the tolerance */
+    RIG_CMD_BACKLASH, /* backlash: measure the backlash with the load on the pad */
+    RIG_CMD_SUMMARY,  /* summary: publish the totals and the fault log of the unit */
 } rig_cmd_type_t;
 
 /* A command that the parser accepted. The parser checks only the syntax.
@@ -29,7 +34,8 @@ typedef enum {
 typedef struct {
     rig_cmd_type_t type;
     int32_t  steps;        /* MOVE: signed relative distance in microsteps;
-                              TOLERANCE: the tolerance in microsteps */
+                              TOLERANCE: the tolerance in microsteps;
+                              WEIGHT: grams; PAD: mm */
     uint32_t interval_us;  /* MOVE: the step interval at cruise */
     uint8_t  unit;         /* UNIT: the number that the operator typed (1..9) */
     bool     spread;       /* MODE: true = SpreadCycle, false = StealthChop2 */

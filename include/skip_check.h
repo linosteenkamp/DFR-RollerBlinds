@@ -16,6 +16,10 @@
  *     play in the spline does not count as a loss.
  *   - A difference larger than the tolerance is a loss. The module makes
  *     no other decision.
+ *   - It keeps the largest difference of the move (the peak). The baseline
+ *     step uses it for the normal difference. After a reversal with no
+ *     load, the peak of a slow move is the backlash: the steps turn the
+ *     motor through the gap before the output moves.
  *
  * Only the sampler task uses one instance. */
 
@@ -31,6 +35,7 @@ typedef struct {
     int32_t  turns_counts; /* the angle change since the first sample, in counts */
     int32_t  tolerance;    /* microsteps */
     int8_t   sign;         /* +1: the angle increases with +steps; -1: it decreases */
+    int32_t  peak;         /* the largest |difference| since the first sample, microsteps */
 } skip_check_t;
 
 /* Start a move: raw and steps are the first sample. */

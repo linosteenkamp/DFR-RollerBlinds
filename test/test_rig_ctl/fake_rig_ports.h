@@ -12,6 +12,7 @@
 typedef enum {
     F_MOTION_START, F_MOTION_STOP, F_MOTION_HALT, F_PUBLISH, F_DRV_WRITE, F_DRV_HOLD,
     F_SAVE_UNIT, F_SAVE_TOL, F_SAVE_RUN, F_ENC_ARM, F_ENC_DISARM,
+    F_SAVE_WEIGHT, F_SAVE_PAD, F_SAVE_UD,
     F__COUNT
 } fcall_t;
 
@@ -29,6 +30,8 @@ typedef struct {
     uint8_t      unit;           /* F_SAVE_UNIT, F_SAVE_TOL */
     int32_t      tol;            /* F_SAVE_TOL, F_ENC_ARM */
     rig_run_t    run;            /* F_SAVE_RUN */
+    int32_t      num;            /* F_SAVE_WEIGHT (g), F_SAVE_PAD (mm) */
+    rig_unit_data_t ud;          /* F_SAVE_UD (with .unit) */
 } frec_t;
 
 static struct {
@@ -48,6 +51,8 @@ static struct {
     bool      enc_ok;         /* what enc_read() returns */
     uint16_t  enc_raw;
     rig_magnet_t enc_mag;
+    int32_t   peak;           /* what enc_peak() returns */
+    uint32_t  now;            /* what now_s() returns */
 } F;
 
 static inline frec_t *f_add(fcall_t w)
@@ -177,6 +182,30 @@ static bool p_enc_read(uint16_t *raw, rig_magnet_t *mag)
     return F.enc_ok;
 }
 
+static int32_t p_enc_peak(void) { return F.peak; }
+
+static uint32_t p_now_s(void) { return F.now; }
+
+static rig_err_t p_save_weight(int32_t g)
+{
+    f_add(F_SAVE_WEIGHT)->num = g;
+    return F.save_err;
+}
+
+static rig_err_t p_save_pad(int32_t mm)
+{
+    f_add(F_SAVE_PAD)->num = mm;
+    return F.save_err;
+}
+
+static rig_err_t p_save_unit_data(uint8_t unit, const rig_unit_data_t *d)
+{
+    frec_t *r = f_add(F_SAVE_UD);
+    r->unit = unit;
+    r->ud = *d;
+    return F.save_err;
+}
+
 static const rig_ports_t FAKE_PORTS = {
     .motion_start = p_motion_start,
     .motion_stop  = p_motion_stop,
@@ -192,6 +221,11 @@ static const rig_ports_t FAKE_PORTS = {
     .enc_arm      = p_enc_arm,
     .enc_disarm   = p_enc_disarm,
     .enc_read     = p_enc_read,
+    .enc_peak     = p_enc_peak,
+    .now_s        = p_now_s,
+    .save_weight  = p_save_weight,
+    .save_pad     = p_save_pad,
+    .save_unit_data = p_save_unit_data,
 };
 
 /* The last value written to a register, or 0xDEADBEEF. */

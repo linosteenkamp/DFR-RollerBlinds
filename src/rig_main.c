@@ -9,6 +9,7 @@
  * to the spec docs/superpowers/specs/2026-11-21-gearbox-test-rig-design.md.
  */
 #include <string.h>
+#include <time.h>
 
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -84,6 +85,13 @@ static bool publish_all(const rig_record_t *rec, uint8_t qos, bool retain)
     return con || net;
 }
 
+/* The time for the fault log: UTC seconds, or 0 before SNTP set the clock. */
+static uint32_t now_s(void)
+{
+    time_t t = time(NULL);
+    return t > 1700000000 ? (uint32_t)t : 0;
+}
+
 static const rig_ports_t PORTS = {
     .motion_start = motion_start,
     .motion_stop  = motion_stop,
@@ -99,6 +107,11 @@ static const rig_ports_t PORTS = {
     .enc_arm      = rig_enc_arm,
     .enc_disarm   = rig_enc_disarm,
     .enc_read     = rig_enc_read,
+    .enc_peak     = rig_enc_peak,
+    .now_s        = now_s,
+    .save_weight  = rig_store_save_weight,
+    .save_pad     = rig_store_save_pad,
+    .save_unit_data = rig_store_save_unit_data,
 };
 
 /* The tick timer posts RIG_EVT_TICK. When the queue is full, the tick is
@@ -157,18 +170,24 @@ void app_main(void)
     int32_t tol[RIG_UNIT_COUNT] = { 0 };
     rig_run_t run = { 0 };
     bool run_valid = false;
+    int32_t weight_g = 0, pad_mm = 0;
+    static rig_unit_data_t ud[RIG_UNIT_COUNT];   /* static: about 1 KB, not on the stack */
     static rig_net_cfg_t net;   /* all zero = no network when NVS does not open */
     esp_err_t nerr = rig_store_init();
     if (nerr == ESP_OK) {
         unit = rig_store_load_unit();
         for (int i = 0; i < RIG_UNIT_COUNT; i++) tol[i] = rig_store_load_tolerance((uint8_t)(i + 1));
         run_valid = rig_store_load_run(&run);
+        weight_g = rig_store_load_weight();
+        pad_mm = rig_store_load_pad();
+        for (int i = 0; i < RIG_UNIT_COUNT; i++) rig_store_load_unit_data((uint8_t)(i + 1), &ud[i]);
         rig_store_load_net(&net);
     } else {
         ESP_LOGE(TAG, "NVS init failed (%s)", esp_err_to_name(nerr));
     }
 
-    const rig_config_t cfg = {
+    static rig_config_t cfg;
+    cfg = (rig_config_t){
         .start_us        = START_US,
         .accel_steps     = ACCEL_STEPS,
         .min_interval_us = RAMP_MIN_CRUISE_US,   /* the rig env sets 40 µs */
@@ -178,7 +197,10 @@ void app_main(void)
         .tolerance       = { tol[0], tol[1] },
         .run_valid       = run_valid,
         .run             = run,
+        .weight_g        = weight_g,
+        .pad_mm          = pad_mm,
     };
+    for (int i = 0; i < RIG_UNIT_COUNT; i++) cfg.data[i] = ud[i];
     rig_init(&s_rig, &PORTS, &cfg);
     ESP_ERROR_CHECK(tmc_uart_init(PIN_UART_TX, PIN_UART_RX, TMC_BAUD));
 
@@ -209,7 +231,7 @@ void app_main(void)
     if (werr != ESP_OK) ESP_LOGE(TAG, "network init failed (%s)", esp_err_to_name(werr));
     memset(&net, 0, sizeof net);   /* rig_net keeps its own copy */
 
-    xTaskCreate(dispatcher_task, "dispatcher", 6144, NULL, 6, NULL);
+    xTaskCreate(dispatcher_task, "dispatcher", 8192, NULL, 6, NULL);   /* the JSON of two publish ports */
 
     const esp_timer_create_args_t targs = { .callback = tick_cb, .name = "rig_tick" };
     esp_timer_handle_t tick;
@@ -217,7 +239,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_timer_start_periodic(tick, TICK_US));
 
     ESP_LOGI(TAG, "test rig ready, unit %u. Commands: move <steps> <interval_us>, stop, "
-                  "status, unit <1|2>, release, continue, mode <stealth|spread>, home, temp <pause_c> <resume_c>, tolerance <microsteps> "
+                  "status, unit <1|2>, release, continue, mode <stealth|spread>, home, temp <pause_c> <resume_c>, tolerance <microsteps>, weight <kg>, pad <mm>, baseline, backlash, summary "
                   "(interval_us %u..%u). Serial only: wifi, mqtt, net", (unsigned)unit, (unsigned)RAMP_MIN_CRUISE_US,
              (unsigned)RAMP_MAX_CRUISE_US);
 }
