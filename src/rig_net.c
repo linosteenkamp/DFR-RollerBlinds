@@ -31,7 +31,8 @@ static const char *TAG = "RIG_NET";
 #define TOPIC_ONLINE  "rig/online"
 #define CLIENT_ID     "dfr-rig"
 #define RECONNECT_US  5000000   /* Wi-Fi: wait 5 s before the next attempt */
-#define PUB_DEPTH     8
+#define PUB_DEPTH     16      /* the records of approximately 1 min with no network */
+#define PUB_WAIT_MS   100     /* the publish task: the interval of the connection check */
 #define PUB_TOPIC_LEN 32
 #define PUB_JSON_LEN  600       /* a reply text can become 6 times longer in JSON */
 #define TIME_VALID    1700000000   /* before this, SNTP did not set the clock */
@@ -169,9 +170,16 @@ static void pub_task(void *pv)
     (void)pv;
     static pub_msg_t m;   /* only this task uses it */
     for (;;) {
-        if (xQueueReceive(s_pub_q, &m, portMAX_DELAY) != pdTRUE) continue;
-        if (!s_mqtt_up) continue;   /* dropped */
-        /* This call can wait for the network. Only this task waits. */
+        /* While MQTT is down, the records stay in the queue. Thus a record
+         * from before the first connection (for example the interrupted_run
+         * event at boot) gets to the broker when the connection comes up. */
+        if (!s_mqtt_up) {
+            vTaskDelay(pdMS_TO_TICKS(PUB_WAIT_MS));
+            continue;
+        }
+        if (xQueueReceive(s_pub_q, &m, pdMS_TO_TICKS(PUB_WAIT_MS)) != pdTRUE) continue;
+        /* This call can wait for the network. Only this task waits. If the
+         * connection goes down during the call, this record is lost. */
         esp_mqtt_client_publish(s_client, m.topic, m.json, 0, m.qos, m.retain);
     }
 }
@@ -225,7 +233,7 @@ esp_err_t rig_net_init(const rig_net_cfg_t *cfg)
 
 bool rig_net_publish(const rig_record_t *rec, uint8_t qos, bool retain)
 {
-    if (s_pub_q == NULL || !s_mqtt_up) return false;
+    if (s_pub_q == NULL) return false;   /* no MQTT settings */
     pub_msg_t m = { .qos = qos, .retain = retain };
     if (rig_record_topic(rec, m.topic, sizeof m.topic) < 0) return false;
     if (rig_record_json(rec, m.json, sizeof m.json) < 0) return false;

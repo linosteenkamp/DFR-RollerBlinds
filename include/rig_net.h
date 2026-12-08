@@ -13,8 +13,11 @@
  *     command to the dispatcher, so that rig/status (retained) is current.
  *
  * rig_net_publish() never blocks. It puts the record in the queue of the
- * publish task, which can wait for the network. When MQTT is not
- * connected or the queue is full, the record is dropped. */
+ * publish task, which can wait for the network. While MQTT is not
+ * connected, the records stay in the queue, and the publish task sends
+ * them when the connection comes up. When the queue is full, the new
+ * record is dropped: the oldest records (for example the boot events)
+ * stay. */
 
 #include <stdbool.h>
 #include <stdint.h>
