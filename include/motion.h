@@ -53,6 +53,13 @@ esp_err_t motion_start(int32_t from_steps, int32_t to_steps,
  * stopped} arrives when the motor is stationary. No-op when idle. */
 void motion_stop(void);
 
+/* Request a stop with no ramp: the motor stops after the next step. Use it
+ * only when the stop is more important than a smooth stop, for example at
+ * a limit switch. It can also make an earlier stop after motion_stop().
+ * motion_done_t{completed=false} arrives as for motion_stop(). The driver
+ * stays enabled when hold at idle is set. No-op when idle. */
+void motion_halt(void);
+
 bool motion_is_moving(void);
 
 /* Live absolute position during a move (atomic read; between moves it equals

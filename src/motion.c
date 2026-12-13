@@ -162,10 +162,25 @@ esp_err_t motion_start(int32_t from_steps, int32_t to_steps,
 
 void motion_stop(void)
 {
-    if (!s_moving || s_stop_req) return;
+    if (!s_moving || s_stop_req) return;   /* a halt is never made later */
     /* Halt after decelerating from the current speed (ramp_stop_index). */
     s_stop_at_idx = ramp_stop_index(&s_plan, s_step_idx);
     s_stop_req    = true;
+}
+
+void motion_halt(void)
+{
+    if (!s_moving) return;
+    /* The ISR emits a step, then compares the index with s_stop_at_idx.
+     * Thus the move stops at the next ISR. If the ISR runs between the
+     * read and the write, the index is already equal: the same result.
+     * Set the index before the latch, so that the ISR never sees the
+     * latch with an old index. A later decel stop cannot extend it. */
+    int32_t at = s_step_idx + 1;
+    if (!s_stop_req || at < s_stop_at_idx) {
+        s_stop_at_idx = at;
+        s_stop_req    = true;
+    }
 }
 
 bool motion_is_moving(void) { return s_moving; }

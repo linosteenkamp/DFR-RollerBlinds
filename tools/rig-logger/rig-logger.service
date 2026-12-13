@@ -1,0 +1,23 @@
+# The MQTT logger of the gearbox test rig, on the Pi. It writes each rig/#
+# message with an ISO 8601 time to ~/rig-log/rig.log. It only reads the
+# broker: it does not change z2m or Mosquitto. Refer to RIG_GUIDE.md.
+#
+# The broker user and password are in
+# ~/.config/rig-logger-xdg/mosquitto_sub (mode 600), one option on each line:
+#   -u rig
+#   -P <password>
+[Unit]
+Description=DFR gearbox test rig MQTT logger
+After=mosquitto.service network-online.target
+Wants=network-online.target
+
+[Service]
+User=lino
+Environment=XDG_CONFIG_HOME=/home/lino/.config/rig-logger-xdg
+ExecStartPre=/bin/mkdir -p /home/lino/rig-log
+ExecStart=/bin/sh -c 'exec /usr/bin/mosquitto_sub -h localhost -i rig-logger -q 1 -t "rig/#" -v -F "%%I %%t %%p" >> /home/lino/rig-log/rig.log'
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
