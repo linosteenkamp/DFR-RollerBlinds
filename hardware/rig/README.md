@@ -19,7 +19,7 @@ the bodies of version 9.
 
 | Path | What it is |
 |---|---|
-| `gearbox-test-rig.step` | The full design: the printed parts, the reference parts (the board, the 42HS60 envelope, the KW11-2 and the container handle) and the gearbox assembly. The parts are in their assembled positions. |
+| `gearbox-test-rig.step` | The full design: the printed parts, the reference parts (the board, a NEMA 17 motor envelope with a 60 mm body, the KW11-2 and the container handle) and the gearbox assembly. The parts are in their assembled positions. |
 | `stl/*.stl` | One binary STL for each printed part, in millimetres. Each STL is already in its print orientation. |
 | `fusion/<part>.f3d` | The Fusion design of each printed part, with its timeline. |
 | `fusion/gearbox-test-rig.f3d` | The full design. The gearbox assembly in it is a **cross-reference** to the Fusion cloud project. Thus the archive is not complete by itself. The gearbox files are in [`../gearbox/`](../gearbox/README.md). |
@@ -38,7 +38,7 @@ design.
 
 | Part | STL | Size (mm) | Notes |
 |---|---|---|---|
-| Bracket 1 | `rig-bracket-1-gearbox.stl` | 122 × 85 × 70 | Holds the gearbox housing with 4 M4 bolts. It has fins for the full height. It carries the 42HS60 unit. |
+| Bracket 1 | `rig-bracket-1-gearbox.stl` | 122 × 85 × 70 | Holds the gearbox housing with 4 M4 bolts. It has fins for the full height. It carries a gearbox unit with a NEMA 17 motor of up to 60 mm (approximately 600 g). |
 | Bracket 2 | `rig-bracket-2-bearing-as5600.stl` | 72 × 52 × 57.5 | Holds the bushing for the journal of the spool tube, and the HW-993 (AS5600) in a pocket of 23.54 × 23.54 mm on the back. |
 | Spool tube | `rig-spool-tube.stl` | 44 × 44 × 85.2 | Fits on the shaft attachment of the gearbox. Winding diameter 32 mm between flanges of Ø44. A pocket in the nose holds the Ø5.9 × 2.5 mm diametric magnet. |
 | Bushing, bore 20.10 | `rig-bushing-bore-20.10.stl` | Ø32 × 7 | Goes in bracket 2 in place of the 61804-2RS1 bearing, which had too much play. This is the bushing in use. |

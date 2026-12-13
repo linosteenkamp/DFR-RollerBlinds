@@ -19,10 +19,13 @@
 #define QOS_LOSS   1
 #define QOS_RESULT 1   /* baseline, backlash and summary */
 
-/* IRUN for each unit (spec, "Driver settings"). Vref is 1.92 V. */
+/* IRUN for each unit (spec, "Driver settings"). Vref is 1.92 V.
+ * Unit 2 has no motor now. Its IRUN is a low current (1.19 A RMS) that
+ * is safe for a NEMA 17 motor of 1.2 A or more. Set the motor and IRUN
+ * when a new motor is installed. */
 static const rig_unit_t UNITS[RIG_UNIT_COUNT] = {
-    { .motor = "17HS4401", .irun = 31 },   /* 1.36 A RMS */
-    { .motor = "42HS60",   .irun = 27 },   /* 1.19 A RMS */
+    { .motor = "17HS4401",   .irun = 31 },   /* 1.36 A RMS */
+    { .motor = "unassigned", .irun = 27 },   /* 1.19 A RMS */
 };
 
 const rig_unit_t *rig_unit(uint8_t unit)
