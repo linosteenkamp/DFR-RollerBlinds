@@ -123,7 +123,9 @@ it. "Check" means that you possibly have it: make sure before you order.
 | Board, 200 × 900 × 20 mm, and 2 clamps | 1 | The rig base on the work surface | Have |
 | Soft pad (foam or a towel) | 1 | Under the container, in case it falls | Check |
 
-The printed parts are in `hardware/rig/stl/`. The DS18B20 clip goes on
+The printed parts are in `hardware/rig/stl/`, and the print plates are
+in `hardware/rig/print/`. Refer to
+[hardware/rig/README.md](hardware/rig/README.md). The DS18B20 clip goes on
 the top face of the motor, at the middle of the motor length. Put a
 small quantity of thermal paste on the sensor. Then tighten the cable
 tie in the groove above the sensor. Print the clip in PETG or ASA,
