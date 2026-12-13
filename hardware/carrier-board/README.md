@@ -21,6 +21,7 @@ has the plan and the status. The reasons for the part selections are in
 | `carrier.kicad_sym` (+ `sym-lib-table`) | The project symbols: the module sockets, the AP64200, a P-FET with DPAK pin numbers, and the DNP module placeholders |
 | `carrier.pretty/` (+ `fp-lib-table`) | The project footprints: sockets for the TMC2209 with a tight courtyard (its DIAG row is 2.54 mm from EN), and copies of the test pad, L1 and J6 without silkscreen |
 | `carrier-board-schematic.pdf` | A plot of the schematic for review |
+| [`docs/wiring/carrier-board.html`](../../docs/wiring/carrier-board.html) | The schematic, drawn again with wires in place of net labels, and a pin table for each connector and socket. It comes from the netlist of rev A. If you change the schematic, change this page also. |
 | `fab/` | The PCBWay upload package, and `export.sh`, which makes the package again (refer to the section below) |
 | `renders/` | `top.png` and `bottom.png` (3D), and `copper-t.png` and `copper-b.png` (tracks without the pours), for review |
 

@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carrier board rev A schematic</title>
+<meta name="claude:search" content="A redrawn schematic of a roller-blind controller carrier board, rev A, with wires drawn instead of net labels. It shows the 24 V input protection, the 5 V buck regulator, the TMC2209 stepper driver socket, the XIAO ESP32C6 socket and every connector: power, motor, keypad, spare header and the UART solder jumper. Pinout tables for each connector and socket follow the drawing.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f7f6f0,#121510);--ink:light-dark(#16181a,#e9e8e1);--mute:light-dark(#5d625f,#a3a8a2);
+--mask:light-dark(#0f5a3a,#0b3a26);--gold:light-dark(#c8961e,#e0b445);
+--wire:light-dark(#11803a,#55c878);--part:light-dark(#8c1d18,#ee8a7c);--fill:light-dark(#fff6c8,#2c2814);
+--con:light-dark(#d7ecff,#10314d);--conl:light-dark(#0b5cad,#6cb6ff);--acc:light-dark(#c0560a,#ffa25a);
+--sheet:light-dark(#fffefa,#181c16);--rule:light-dark(#d9d6c8,#2f352d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+header{background:var(--mask);color:#f4f1e6;padding:clamp(28px,4vw,56px) max(5vw,16px) clamp(24px,3vw,40px)}
+header h1{font-size:clamp(32px,4.4vw,50px);line-height:1.05;margin:0 0 12px;font-weight:700}
+header p{margin:0;max-width:68ch;color:#d8e6dc}
+header b{color:#f2cf6b;font-weight:600}
+main{padding:clamp(20px,3vw,40px) max(5vw,16px) 56px;max-width:1500px;margin:0 auto}
+figure{margin:0}
+.sheet{background:var(--sheet);border:1px solid var(--rule);border-radius:6px;overflow-x:auto}
+svg.sch{display:block;width:100%;min-width:1000px;height:auto;font-family:"IBM Plex Sans",sans-serif;font-size:13px}
+figcaption{color:var(--mute);font-size:14px;margin-top:10px;max-width:90ch}
+h2{font-size:26px;line-height:1.15;margin:44px 0 6px}
+h2+p{margin:0 0 18px;color:var(--mute);max-width:75ch}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:18px}
+.card{background:var(--sheet);border:1px solid var(--rule);border-radius:6px;padding:14px 16px}
+.card.con{border-left:5px solid var(--conl)}
+.card h3{margin:0;font-size:18px}
+.card .sub{color:var(--mute);font-size:14px;margin:2px 0 8px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+td,th{padding:5px 6px;border-top:1px solid var(--rule);text-align:left;vertical-align:top}
+th{font-weight:600;color:var(--mute);border-top:0;font-size:13px}
+td:first-child{width:2.6em;font-weight:700}
+td code,code{font:13px "IBM Plex Mono",monospace}
+td.nc{color:var(--mute)}
+.note{color:var(--acc);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Carrier board rev A schematic</h1>
+  <p>This drawing shows the full rev A circuit with wires in place of the net labels. Blue boxes are the <b>connectors</b>: J1 power, J7 motor, J8 keypad, J9 spare header and the JP1 UART jumper. The two modules plug into sockets J2–J6.</p>
+</header>
+<main>
+<figure>
+<div class="sheet">
+<svg class="sch" viewBox="0 0 1440 900" role="img" aria-label="Schematic of carrier board rev A. J1 24 V goes through fuse F1 and reverse-polarity P-FET Q1 to the +24 V rail with TVS D1. The rail feeds VM through R2 to the TMC2209 and the AP64200 buck, whose 5 V goes through R7 and diode D3 to the XIAO 5 V pin. The TMC2209 drives motor connector J7. XIAO D7, D8 and D9 drive DIR, STEP and EN. XIAO D10 reaches the TMC2209 PDN_UART pin only through solder jumper JP1, which is open. XIAO D2 to D5 go to keypad connector J8 through 150 ohm resistors, with 4.7 k pull-ups and 100 nF capacitors on the key lines. J9, not fitted, carries 3V3, GND, D0, D1, D6, D10 and TMC DIAG.">
+<defs>
+  <g id="gnd"><path d="M0 0v8M-9 8h18M-5.5 12.5h11M-2 17h4" stroke="var(--part)" stroke-width="2" fill="none"/></g>
+  <g id="nc"><path d="M-5-5l10 10M5-5l-10 10" stroke="var(--part)" stroke-width="2"/></g>
+</defs>
+<style>
+.w{stroke:var(--wire);stroke-width:2;fill:none;stroke-linejoin:round}
+.p{stroke:var(--part);stroke-width:2;fill:var(--fill)}
+.l{stroke:var(--part);stroke-width:2;fill:none}
+.c{stroke:var(--conl);stroke-width:2.5;fill:var(--con)}
+.d{fill:var(--wire)}
+text{fill:var(--ink)}
+.r{font-weight:700}
+.v{fill:var(--mute);font-size:12px}
+.n{fill:var(--part);font-size:11px}
+.net{fill:var(--wire);font:600 12px "IBM Plex Mono",monospace}
+.cr{fill:var(--conl);font-weight:700;font-size:14px}
+.a{fill:var(--acc);font-size:12px}
+.da{stroke:var(--acc);stroke-width:2;stroke-dasharray:5 4;fill:none}
+.sec{fill:var(--mute);font-size:12px;font-style:italic}
+.m{text-anchor:middle}.e{text-anchor:end}
+</style>
+
+<!-- ===== Section labels ===== -->
+<text class="sec" x="40" y="40">Input protection</text>
+<text class="sec" x="740" y="40">5 V buck and backfeed diode</text>
+<text class="sec" x="60" y="372">Motor driver</text>
+
+<!-- ===== J1 24V IN ===== -->
+<text class="cr" x="40" y="70">J1</text>
+<rect class="c" x="40" y="78" width="50" height="70" rx="3"/>
+<text x="65" y="104" class="m">+</text><text x="65" y="134" class="m">−</text>
+<path class="w" d="M90 100H150"/><text class="n" x="100" y="95">1</text>
+<path class="w" d="M90 130H125V140"/><text class="n" x="100" y="125">2</text>
+<use href="#gnd" x="125" y="140"/>
+<text class="v" x="40" y="172">24 V IN · screw</text>
+
+<!-- F1 -->
+<rect class="p" x="150" y="93" width="44" height="14"/>
+<text class="r" x="150" y="86">F1</text><text class="v" x="150" y="126">3 A slow</text>
+<path class="w" d="M194 100H240"/><text class="net" x="200" y="92">24V_F</text>
+
+<!-- Q1 -->
+<rect class="p" x="240" y="78" width="80" height="44" rx="3"/>
+<text class="r m" x="280" y="97">Q1 P-FET</text><text class="v m" x="280" y="114">AOD4185</text>
+<path class="w" d="M280 122V170"/><text class="n" x="285" y="136">G</text>
+<circle class="d" cx="280" cy="170" r="4"/>
+<!-- R1 -->
+<path class="w" d="M280 170V180M280 214V226"/>
+<rect class="p" x="273" y="180" width="14" height="34"/>
+<use href="#gnd" x="280" y="226"/>
+<text class="r" x="236" y="196" >R1</text><text class="v" x="236" y="210">100k</text>
+<!-- D2 zener -->
+<path class="w" d="M280 170H340M358 170H380V100"/>
+<polygon class="p" points="340,162 340,178 358,170"/>
+<path class="l" d="M354 158l4 3v18l4 3"/>
+<text class="r" x="328" y="200">D2</text><text class="v" x="350" y="200">12 V zener</text>
+<circle class="d" cx="380" cy="100" r="4"/>
+
+<!-- +24V rail -->
+<path class="w" d="M320 100H720"/>
+<text class="net" x="392" y="92">+24V</text>
+<!-- D1 TVS -->
+<circle class="d" cx="420" cy="100" r="4"/>
+<path class="w" d="M420 100V135M420 153V168"/>
+<path class="l" d="M411 135h18"/><polygon class="p" points="411,153 429,153 420,135"/>
+<use href="#gnd" x="420" y="168"/>
+<text class="r" x="432" y="140">D1</text><text class="v" x="432" y="154">SMBJ24A</text>
+<!-- C4 C5 -->
+<circle class="d" cx="510" cy="100" r="4"/>
+<path class="w" d="M510 100V138M510 146V168"/>
+<path class="l" d="M498 138h24M498 146h24"/>
+<use href="#gnd" x="510" y="168"/>
+<text class="r" x="526" y="140">C4 C5</text><text class="v" x="526" y="154">2× 10 µF</text>
+<!-- TP1 -->
+<path class="w" d="M465 100V82"/><circle cx="465" cy="77" r="5" class="l"/><text class="v" x="474" y="76">TP1</text>
+
+<!-- R2 to VM -->
+<circle class="d" cx="620" cy="100" r="4"/>
+<path class="w" d="M620 100V120M620 154V300H170V410H195"/>
+<rect class="p" x="613" y="120" width="14" height="34"/>
+<text class="r" x="634" y="138">R2</text><text class="v" x="634" y="152">0 Ω link</text>
+<text class="net" x="560" y="292">VM</text>
+<!-- VM caps -->
+<circle class="d" cx="290" cy="300" r="4"/>
+<path class="w" d="M290 300V318M290 326V340"/><path class="l" d="M278 318h24M278 326h24"/><use href="#gnd" x="290" y="340"/>
+<text class="r" x="306" y="320">C3</text><text class="v" x="306" y="334">100 nF</text>
+<circle class="d" cx="380" cy="300" r="4"/>
+<path class="w" d="M380 300V318M380 326V340"/><path class="l" d="M368 318h24M368 326h24"/><use href="#gnd" x="380" y="340"/>
+<text class="r" x="396" y="320">C2</text><text class="v" x="396" y="334">1 µF</text>
+<circle class="d" cx="470" cy="300" r="4"/>
+<path class="w" d="M470 300V318M470 326V340"/><path class="l" d="M458 318h24"/><path class="l" d="M458 328q12 -6 24 0"/><text class="n" x="448" y="316">+</text><use href="#gnd" x="470" y="340"/>
+<text class="r" x="488" y="320">C1</text><text class="v" x="488" y="334">220 µF 50 V</text>
+<path class="w" d="M220 300V282"/><circle cx="220" cy="277" r="5" class="l"/><text class="v" x="229" y="276">TP4</text>
+
+<!-- ===== U3 buck ===== -->
+<rect class="p" x="740" y="75" width="110" height="135" rx="3"/>
+<text class="r m" x="795" y="132">U3</text><text class="v m" x="795" y="148">AP64200</text>
+<text class="n" x="746" y="104">VIN</text><text class="n" x="746" y="134">EN</text><text class="n" x="746" y="174">RT</text>
+<text class="n e" x="844" y="99">BST</text><text class="n e" x="844" y="139">SW</text><text class="n e" x="844" y="179">FB</text>
+<text class="n m" x="765" y="203">GND</text><text class="n m" x="825" y="203">COMP</text>
+<path class="w" d="M720 100H740M740 130H710V100"/><circle class="d" cx="710" cy="100" r="4"/>
+<path class="w" d="M740 170H710V180M710 210V222"/><rect class="p" x="703" y="180" width="14" height="30"/><use href="#gnd" x="710" y="222"/>
+<text class="r e" x="697" y="196">R6</text><text class="v e" x="697" y="210">200k</text>
+<path class="w" d="M765 210V225"/><use href="#gnd" x="765" y="225"/>
+<path class="w" d="M825 210V222M825 250V262M825 269V280"/><rect class="p" x="818" y="222" width="14" height="28"/>
+<path class="l" d="M813 262h24M813 269h24"/><use href="#gnd" x="825" y="280"/>
+<text class="r" x="840" y="240">R5</text><text class="v" x="862" y="240">14k</text><text class="r" x="840" y="272">C9</text><text class="v" x="862" y="272">5.6 nF</text>
+<!-- BST / SW / L1 -->
+<path class="w" d="M850 95H880V110M880 117V135M850 135H900"/><path class="l" d="M868 110h24M868 117h24"/>
+<circle class="d" cx="880" cy="135" r="4"/>
+<text class="r" x="896" y="100">C6</text><text class="v" x="918" y="100">100 nF</text>
+<path class="l" d="M900 135a7.5 7.5 0 0 1 15 0a7.5 7.5 0 0 1 15 0a7.5 7.5 0 0 1 15 0a7.5 7.5 0 0 1 15 0"/>
+<text class="r" x="905" y="160">L1</text><text class="v" x="925" y="160">10 µH</text>
+<!-- +5V_BUCK -->
+<path class="w" d="M960 135H1130"/><text class="net" x="1005" y="127">+5V_BUCK</text>
+<circle class="d" cx="990" cy="135" r="4"/>
+<path class="w" d="M990 135V150M990 180V205M990 235V247M850 175H870V195H990"/>
+<rect class="p" x="983" y="150" width="14" height="30"/><rect class="p" x="983" y="205" width="14" height="30"/>
+<circle class="d" cx="990" cy="195" r="4"/><use href="#gnd" x="990" y="247"/>
+<text class="r" x="1004" y="168">R3</text><text class="v" x="1028" y="168">52.3k</text>
+<text class="r" x="1004" y="224">R4</text><text class="v" x="1028" y="224">10k</text>
+<text class="net" x="900" y="190">FB</text>
+<circle class="d" cx="1075" cy="135" r="4"/>
+<path class="w" d="M1075 135V160M1075 167V182"/><path class="l" d="M1063 160h24M1063 167h24"/><use href="#gnd" x="1075" y="182"/>
+<text class="r" x="1090" y="162">C7 C8</text><text class="v" x="1090" y="176">2× 22 µF</text>
+<!-- R7, D3 -->
+<rect class="p" x="1130" y="128" width="40" height="14"/><text class="r" x="1130" y="120">R7</text><text class="v" x="1152" y="120">0 Ω</text>
+<path class="w" d="M1170 135H1200"/>
+<polygon class="p" points="1200,125 1200,145 1218,135"/><path class="l" d="M1218 124v22"/>
+<text class="r" x="1196" y="116">D3</text><text class="v" x="1218" y="116">SS14</text>
+<text class="a" x="1158" y="190">blocks USB 5 V backfeed</text>
+<path class="w" d="M1218 135H1260V320H710V410H735"/>
+<text class="net" x="1268" y="230">+5V</text>
+<circle class="d" cx="1260" cy="260" r="4"/><path class="w" d="M1260 260H1282"/><circle cx="1287" cy="260" r="5" class="l"/><text class="v" x="1296" y="264">TP2</text>
+
+<!-- ===== J7 MOTOR ===== -->
+<text class="cr" x="60" y="448">J7</text>
+<rect class="c" x="60" y="455" width="50" height="120" rx="3"/>
+<text x="68" y="475">A1</text><text x="68" y="505">A2</text><text x="68" y="535">B1</text><text x="68" y="565">B2</text>
+<text class="n" x="114" y="465">1</text><text class="n" x="114" y="495">2</text><text class="n" x="114" y="525">3</text><text class="n" x="114" y="555">4</text>
+<path class="w" d="M110 470H150L175 500H195M110 500H150L175 470H195M110 530H195M110 560H195"/>
+<text class="v" x="60" y="594">MOTOR</text><text class="v" x="60" y="610">JST XH 4</text>
+
+<!-- ===== U2 TMC2209 ===== -->
+<rect class="p" x="220" y="385" width="180" height="255" rx="3"/>
+<text class="r m" x="310" y="470">U2</text><text class="m" x="310" y="488">TMC2209</text><text class="v m" x="310" y="504">BTT V1.3</text>
+<text class="v m" x="310" y="540">J5 left</text><text class="v m" x="310" y="556">J4 right</text><text class="v m" x="310" y="572">J6 bottom</text>
+<!-- J5 left pins -->
+<g class="n">
+<text x="228" y="414">VM</text><text x="228" y="444">GND</text><text x="228" y="474">A2</text><text x="228" y="504">A1</text>
+<text x="228" y="534">B1</text><text x="228" y="564">B2</text><text x="228" y="594">VDD</text><text x="228" y="624">GND</text>
+</g>
+<g class="n">
+<text x="203" y="405">1</text><text x="203" y="435">2</text><text x="203" y="465">3</text><text x="203" y="495">4</text>
+<text x="203" y="525">5</text><text x="203" y="555">6</text><text x="203" y="585">7</text><text x="203" y="615">8</text>
+</g>
+<path class="w" d="M195 410H220M195 440H220M195 470H220M195 500H220M195 530H220M195 560H220M195 590H220M195 620H220"/>
+<text class="net e" x="190" y="444">GND</text><text class="net e" x="190" y="594">+3V3</text><text class="net e" x="190" y="624">GND</text>
+<!-- J4 right pins -->
+<g class="n">
+<text class="e" x="392" y="414">EN</text><text class="e" x="392" y="444">MS1</text><text class="e" x="392" y="474">MS2</text><text class="e" x="392" y="504">PDN/RX</text>
+<text class="e" x="392" y="534">PDN/TX</text><text class="e" x="392" y="564">CLK</text><text class="e" x="392" y="594">STEP</text><text class="e" x="392" y="624">DIR</text>
+</g>
+<g class="n">
+<text x="410" y="405">1</text><text x="410" y="435">2</text><text x="410" y="465">3</text><text x="410" y="495">4</text>
+<text x="410" y="525">5</text><text x="410" y="555">6</text><text x="410" y="585">7</text><text x="410" y="615">8</text>
+</g>
+<path class="w" d="M400 410H425M400 440H425M400 470H425M400 500H425M400 530H425M400 560H425M400 590H425M400 620H425"/>
+<text class="net" x="430" y="444">GND</text><text class="net" x="430" y="474">GND</text>
+<use href="#nc" x="425" y="530"/><use href="#nc" x="425" y="560"/>
+<text class="a" x="438" y="374">MS1 = MS2 = GND → 1/8 step</text>
+<!-- J6 bottom -->
+<text class="n m" x="280" y="632">VREF</text><text class="n m" x="340" y="632">DIAG</text>
+<path class="w" d="M280 640V665M340 640V690"/><use href="#nc" x="280" y="665"/>
+<text class="net" x="348" y="694">TMC_DIAG → J9.7</text>
+<text class="n" x="284" y="655">1</text><text class="n" x="344" y="655">2</text>
+
+<!-- ===== TMC to XIAO ===== -->
+<!-- UART through JP1 -->
+<path class="w" d="M425 500H560M600 500H735"/>
+<rect class="c" x="560" y="491" width="17" height="18" rx="5"/><rect class="c" x="583" y="491" width="17" height="18" rx="5"/>
+<text class="cr m" x="580" y="482">JP1</text>
+<text class="a m" x="580" y="466">open · fit 1 kΩ for UART</text>
+<text class="net" x="485" y="492">TMC_UART</text>
+<text class="net" x="610" y="492">D10 · J9.6</text>
+<!-- EN / STEP / DIR -->
+<path class="w" d="M425 410H470V530H735"/>
+<path class="w" d="M425 590H650V560H735"/>
+<path class="w" d="M425 620H680V590H735"/>
+<text class="net" x="600" y="524">EN</text><text class="net" x="520" y="584">STEP</text><text class="net" x="520" y="614">DIR</text>
+
+<!-- ===== U1 XIAO ===== -->
+<rect class="p" x="760" y="385" width="140" height="230" rx="6"/>
+<text class="r m" x="830" y="478">U1</text><text class="m" x="830" y="496">XIAO</text><text class="v m" x="830" y="512">ESP32C6</text>
+<text class="v m" x="830" y="560">J3 left</text><text class="v m" x="830" y="576">J2 right</text>
+<g class="n">
+<text x="766" y="414">5V</text><text x="766" y="444">GND</text><text x="766" y="474">3V3</text><text x="766" y="504">D10</text>
+<text x="766" y="534">D9</text><text x="766" y="564">D8</text><text x="766" y="594">D7</text>
+<text class="e" x="894" y="414">D0</text><text class="e" x="894" y="444">D1</text><text class="e" x="894" y="474">D2</text><text class="e" x="894" y="504">D3</text>
+<text class="e" x="894" y="534">D4</text><text class="e" x="894" y="564">D5</text><text class="e" x="894" y="594">D6</text>
+</g>
+<g class="n">
+<text x="743" y="405">1</text><text x="743" y="435">2</text><text x="743" y="465">3</text><text x="743" y="495">4</text><text x="743" y="525">5</text><text x="743" y="555">6</text><text x="743" y="585">7</text>
+<text x="908" y="405">1</text><text x="908" y="435">2</text><text x="908" y="465">3</text><text x="908" y="495">4</text><text x="908" y="525">5</text><text x="908" y="555">6</text><text x="908" y="585">7</text>
+</g>
+<path class="w" d="M735 410H760M735 440H760M735 470H760M735 500H760M735 530H760M735 560H760M735 590H760"/>
+<path class="w" d="M900 410H925M900 440H925M900 470H925M900 500H925M900 530H925M900 560H925M900 590H925"/>
+<text class="net e" x="730" y="452">GND</text><text class="net e" x="730" y="482">+3V3</text>
+<text class="net" x="930" y="414">J9.3</text><text class="net" x="930" y="444">J9.4</text><text class="net" x="930" y="594">J9.5</text>
+
+<!-- ===== Keypad network ===== -->
+<!-- LED -->
+<path class="w" d="M925 470H990V380H1200M1240 380H1315"/>
+<rect class="p" x="1200" y="373" width="40" height="14"/><text class="r" x="1200" y="366">R8</text><text class="v" x="1222" y="366">150 Ω</text>
+<text class="net" x="1040" y="372">LED_IO</text>
+<!-- Fn -->
+<path class="w" d="M925 500H1005V480H1200M1240 480H1315"/>
+<circle class="d" cx="1100" cy="480" r="4"/>
+<path class="w" d="M1100 480V470M1100 440V432M1100 480V500M1100 507V518"/>
+<rect class="p" x="1093" y="440" width="14" height="30"/><path class="l" d="M1092 432h16M1088 500h24M1088 507h24"/>
+<text class="net m" x="1100" y="426">+3V3</text><use href="#gnd" x="1100" y="518"/>
+<text class="r" x="1114" y="458">R12</text><text class="v" x="1142" y="458">4.7k</text>
+<text class="r" x="1114" y="508">C10</text><text class="v" x="1142" y="508">100 nF</text>
+<rect class="p" x="1200" y="473" width="40" height="14"/><text class="r" x="1200" y="466">R9</text><text class="v" x="1222" y="466">150 Ω</text>
+<text class="net" x="1020" y="472">KEY_FN</text>
+<!-- Up -->
+<path class="w" d="M925 530H1040V600H1200M1240 600H1315"/>
+<circle class="d" cx="1100" cy="600" r="4"/>
+<path class="w" d="M1100 600V590M1100 560V552M1100 600V620M1100 627V638"/>
+<rect class="p" x="1093" y="560" width="14" height="30"/><path class="l" d="M1092 552h16M1088 620h24M1088 627h24"/>
+<text class="net m" x="1100" y="546">+3V3</text><use href="#gnd" x="1100" y="638"/>
+<text class="r" x="1114" y="578">R13</text><text class="v" x="1142" y="578">4.7k</text>
+<text class="r" x="1114" y="628">C11</text><text class="v" x="1142" y="628">100 nF</text>
+<rect class="p" x="1200" y="593" width="40" height="14"/><text class="r" x="1200" y="586">R10</text><text class="v" x="1228" y="586">150 Ω</text>
+<text class="net" x="1044" y="592">KEY_UP</text>
+<!-- Down -->
+<path class="w" d="M925 560H1020V720H1200M1240 720H1315"/>
+<circle class="d" cx="1100" cy="720" r="4"/>
+<path class="w" d="M1100 720V710M1100 680V672M1100 720V740M1100 747V758"/>
+<rect class="p" x="1093" y="680" width="14" height="30"/><path class="l" d="M1092 672h16M1088 740h24M1088 747h24"/>
+<text class="net m" x="1100" y="666">+3V3</text><use href="#gnd" x="1100" y="758"/>
+<text class="r" x="1114" y="698">R14</text><text class="v" x="1142" y="698">4.7k</text>
+<text class="r" x="1114" y="748">C12</text><text class="v" x="1142" y="748">100 nF</text>
+<rect class="p" x="1200" y="713" width="40" height="14"/><text class="r" x="1200" y="706">R11</text><text class="v" x="1228" y="706">150 Ω</text>
+<text class="net" x="1024" y="712">KEY_DOWN</text>
+<!-- J8 -->
+<text class="cr" x="1340" y="312">J8</text>
+<rect class="c" x="1340" y="320" width="60" height="420" rx="3"/>
+<text x="1348" y="345">GND</text><text x="1348" y="385">LED</text><text x="1348" y="485">Fn</text><text x="1348" y="605">Up</text><text x="1348" y="725">Down</text>
+<g class="n"><text x="1320" y="335">1</text><text x="1320" y="375">2</text><text x="1320" y="475">3</text><text x="1320" y="595">4</text><text x="1320" y="715">5</text></g>
+<path class="w" d="M1315 340H1340M1315 380H1340M1315 480H1340M1315 600H1340M1315 720H1340M1315 340H1290V346"/>
+<use href="#gnd" x="1290" y="346"/>
+<text class="v" x="1340" y="760">KEYPAD</text><text class="v" x="1340" y="776">JST XH 5</text>
+
+<!-- ===== J9 spare ===== -->
+<text class="sec" x="560" y="760">Spare header</text>
+<rect class="c" x="560" y="820" width="330" height="32" rx="3"/>
+<g>
+<path class="w" d="M584 820V800M629 820V800M674 820V800M719 820V800M764 820V800M809 820V800M854 820V800"/>
+<text class="net m" x="584" y="792">+3V3</text><text class="net m" x="629" y="792">GND</text><text class="net m" x="674" y="792">D0</text>
+<text class="net m" x="719" y="792">D1</text><text class="net m" x="764" y="792">D6</text><text class="net m" x="809" y="792">D10</text><text class="net m" x="854" y="792">DIAG</text>
+<g class="n"><text class="m" x="584" y="841">1</text><text class="m" x="629" y="841">2</text><text class="m" x="674" y="841">3</text><text class="m" x="719" y="841">4</text><text class="m" x="764" y="841">5</text><text class="m" x="809" y="841">6</text><text class="m" x="854" y="841">7</text></g>
+</g>
+<text class="cr" x="560" y="874">J9</text><text class="v" x="584" y="874">SPARE · 1×7 2.54 mm · not fitted</text>
+<path class="da" d="M674 852V862H930"/>
+<text class="a" x="938" y="866">UART RX: wire J9.3 (D0) to J4.4 (PDN/RX)</text>
+
+<!-- Test points on STEP / DIR / EN note -->
+<text class="v" x="440" y="660">TP6 STEP · TP7 DIR · TP8 EN</text>
+<text class="v" x="700" y="640">TP3 3V3 · TP5 GND</text>
+</svg>
+</div>
+<figcaption>Redrawn from the KiCad netlist of rev A (<code>kicad-cli sch export netlist</code>, 2026-12-13). The netlist has 37 named nets and 3 no-connects (TMC2209 PDN/TX, CLK and VREF). The drawing spreads the J8 pins apart for clarity; the real pitch is 2.5 mm. Dashed orange marks the rig mod for UART.</figcaption>
+</figure>
+
+<h2>Connectors</h2>
+<p>Each pin, its net and where it goes on the board.</p>
+<div class="grid" id="cons"></div>
+
+<h2>Module sockets and test points</h2>
+<p>The XIAO and the TMC2209 plug into these sockets. The modules themselves are not parts of the board.</p>
+<div class="grid" id="socks"></div>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const cons=[
+ {r:'J1',t:'24V IN',s:'2-pin screw terminal, 5.08 mm',p:[
+  ['1','24V_IN','F1 3 A fuse → Q1 reverse-polarity FET → +24V (D1 TVS)'],
+  ['2','GND','Ground']]},
+ {r:'J7',t:'MOTOR',s:'JST XH 4-pin, 2.5 mm',p:[
+  ['1','MOT_A1','TMC2209 A1 (J5.4)'],['2','MOT_A2','TMC2209 A2 (J5.3)'],
+  ['3','MOT_B1','TMC2209 B1 (J5.5)'],['4','MOT_B2','TMC2209 B2 (J5.6)']]},
+ {r:'J8',t:'KEYPAD',s:'JST XH 5-pin, 2.5 mm',p:[
+  ['1','GND','Ground, common for keys and LED'],
+  ['2','LED_OUT','XIAO D2 through R8 150 Ω'],
+  ['3','KEY_FN_RAW','R9 150 Ω → D3; R12 4.7k to 3V3, C10 100 nF'],
+  ['4','KEY_UP_RAW','R10 150 Ω → D4; R13 4.7k to 3V3, C11 100 nF'],
+  ['5','KEY_DOWN_RAW','R11 150 Ω → D5; R14 4.7k to 3V3, C12 100 nF']]},
+ {r:'J9',t:'SPARE',s:'1×7 header, 2.54 mm, not fitted',p:[
+  ['1','+3V3','XIAO 3V3'],['2','GND','Ground'],['3','SPARE_D0','XIAO D0'],
+  ['4','SPARE_D1','XIAO D1'],['5','SPARE_D6','XIAO D6'],
+  ['6','SPARE_D10','XIAO D10, also JP1 pad A'],['7','TMC_DIAG','TMC2209 DIAG (J6.2)']]},
+ {r:'JP1',t:'UART',s:'2-pad solder jumper, open',note:'Fit a 0603 1 kΩ across JP1, and wire J9.3 to J4.4, to use the UART.',p:[
+  ['A','SPARE_D10','XIAO D10 (UART TX)'],['B','TMC_UART','TMC2209 PDN/RX (J4.4)']]}
+];
+const socks=[
+ {r:'J2',t:'XIAO left',s:'1×7 socket',p:[['1','D0','J9.3'],['2','D1','J9.4'],['3','D2','LED_IO → R8 → J8.2'],['4','D3','KEY_FN'],['5','D4','KEY_UP'],['6','D5','KEY_DOWN'],['7','D6','J9.5']]},
+ {r:'J3',t:'XIAO right',s:'1×7 socket',p:[['1','5V','+5V from D3 (buck)'],['2','GND','Ground'],['3','3V3','+3V3 out: VIO, pull-ups, J9.1'],['4','D10','JP1 / J9.6'],['5','D9','TMC_EN'],['6','D8','TMC_STEP'],['7','D7','TMC_DIR']]},
+ {r:'J4',t:'TMC2209 logic side',s:'1×8 socket',p:[['1','EN','XIAO D9'],['2','MS1','GND'],['3','MS2','GND'],['4','PDN/RX','TMC_UART → JP1'],['5','PDN/TX','not connected'],['6','CLK','not connected'],['7','STEP','XIAO D8'],['8','DIR','XIAO D7']]},
+ {r:'J5',t:'TMC2209 power side',s:'1×8 socket',p:[['1','VM','VM (+24V through R2)'],['2','GND','Ground'],['3','A2','J7.2'],['4','A1','J7.1'],['5','B1','J7.3'],['6','B2','J7.4'],['7','VDD','+3V3'],['8','GND','Ground']]},
+ {r:'J6',t:'TMC2209 DIAG row',s:'1×2 socket',p:[['1','VREF','not connected'],['2','DIAG','J9.7']]},
+ {r:'TP',t:'Test points',s:'1.5 mm pads',p:[['TP1','+24V',''],['TP2','+5V','after D3'],['TP3','+3V3',''],['TP4','VM',''],['TP5','GND',''],['TP6','TMC_STEP',''],['TP7','TMC_DIR',''],['TP8','TMC_EN','']]}
+];
+const card=(c,cls)=>`<section class="card ${cls}"><h3>${esc(c.r)} · ${esc(c.t)}</h3><div class="sub">${esc(c.s)}</div>
+<table><thead><tr><th>Pin</th><th>Net</th><th>Goes to</th></tr></thead><tbody>${c.p.map(([a,b,d])=>`<tr><td>${esc(a)}</td><td><code>${esc(b)}</code></td><td class="${/not connected/.test(d)?'nc':''}">${esc(d)}</td></tr>`).join('')}</tbody></table>
+${c.note?`<p class="note">${esc(c.note)}</p>`:''}</section>`;
+document.getElementById('cons').innerHTML=cons.map(c=>card(c,'con')).join('');
+document.getElementById('socks').innerHTML=socks.map(c=>card(c,'')).join('');
+}
+</script>
+</body>
+</html>
