@@ -55,8 +55,7 @@ publish it again from the repo file.
 |---|---|
 | Seeed XIAO ESP32C6 (`seeed_xiao_esp32c6`) | Controller. Only 11 GPIOs are available on the header (D0–D10). The design uses 7 GPIOs and keeps 1 in reserve (refer to [GPIO summary](#gpio-summary-srcmainc)). Thus 3 are spare. |
 | External antenna: **WiFi antenna 2.4–5.9 GHz, 3 dBi, 2 W, U.FL/IPEX connector** | Zigbee antenna. It is mandatory from firmware v2.4.1, which sets the radio to the U.FL socket. It covers 2.4 GHz, which Zigbee uses. Refer to [Fitting the U.FL antenna](#fitting-the-ufl-antenna-v241). |
-| 2HS60-1504JA05-020-03 bipolar stepper | Drive motor for the **larger** blinds: 1.8°/step (200 full steps/rev), 1.5 A/phase class, 60 mm body, 4 wires (2 coils) |
-| 17HS4401 bipolar stepper | Drive motor for the **smaller** blinds: 1.8°/step, 1.7 A/phase class, 40 mm body, 4 wires. Different windings have this name: measure the coil resistance. Its torque is lower than the 2HS60 (approximately one half to two thirds). It needs a **different Vref**: refer to [Setting Vref](#setting-vref-current-limit). Its lower torque sets the `CRUISE_US` limit for the full fleet. Refer to [Motion speed tuning](#motion-speed-tuning). |
+| 17HS4401 bipolar stepper | Drive motor: 1.8°/step (200 full steps/rev), 1.7 A/phase class, 40 mm body, 4 wires (2 coils). Different windings have this name: measure the coil resistance. Its Vref depends on the winding: refer to [Setting Vref](#setting-vref-current-limit). A motor for the larger blinds is not selected. StepperOnline E Series NEMA 17 motors (55 N·cm, 2 A, 48 mm body) will be tested on the gearbox test rig. Refer to [Motion speed tuning](#motion-speed-tuning). |
 | BIGTREETECH TMC2209 V1.3 breakout | Stepper driver. StealthChop2 silent chopping is the factory default (it needs no wiring). 1/8 microstep through pin strapping of `MS1`/`MS2`. This is the same resolution as before, so all the step-count calculations stay the same. It needs its own logic-supply pin (`VCC_IO`). The DRV8825 did not have this pin. Refer to the pin table below. |
 | 3D-printed geartrain: housing + lid (left or right hand, mirror pairs), 12 T driver, 36/12 T compound, 60 T driven, shaft attachment ([`hardware/gearbox/`](hardware/gearbox/README.md)) | 1:15 reduction to the roller tube (module 1, 3:1 × 5:1) |
 | Bearings for the geartrain: **1 × 61804-2RS1** (20×32×7) and **3 × 628/7-2Z** (8×14×5) | The output shaft and the three gear axes. Refer to [`hardware/gearbox/`](hardware/gearbox/README.md). |
@@ -422,11 +421,11 @@ StealthChop2 ("mute mode")**. This is the reason for the new driver. You
 do not need to wire it. Do not touch that solder pad. If you change the
 bridge, the driver selects SpreadCycle, which is loud.
 
-### ⚠️ The two motors' cables are NOT interchangeable
+### ⚠️ Motor cables are NOT interchangeable between motor types
 
-**Found on the bench on 2026-08-03.** The 2HS60 and the 17HS4401 use a
+**Found on the bench on 2026-08-03.** Different motor types can use a
 different lead sequence in their connectors. Thus a cable made for one
-motor gives **incorrect coil pairs** on the other motor: one wire from
+motor type can give **incorrect coil pairs** on a different type: one wire from
 coil A and one wire from coil B go to the same driver terminal pair. The
 symptom is the same as the incorrect-pair symptom below: a buzz,
 vibration without rotation, or weak, rough motion. It looks like a
@@ -438,7 +437,7 @@ These are the results for a build with many units:
   assembly. The connectors of the two types fit together, and nothing
   physical shows that they must not.
 - **When you replace a motor, replace the cable.** To replace a defective
-  17HS4401 with a 2HS60 (or the opposite), you need the matching cable,
+  motor with a motor of a different type, you need the matching cable,
   not only the matching Vref.
 - **When you do not know where a cable came from, verify the pairs with
   a continuity check.** Do not use the connector position. Use the
@@ -450,7 +449,7 @@ show as motion faults, and the firmware cannot see either one.
 
 ### Coil identification
 
-The 2HS60-1504JA05-020-03 has 4 leads that make 2 coils. Before you wire
+Each motor has 4 leads that make 2 coils. Before you wire
 it, find the pairs with a continuity check. Set the multimeter to
 resistance or continuity. Disconnect the motor from all other items.
 
@@ -575,7 +574,7 @@ Do not trust the table.
 ## Setting Vref (current limit)
 
 **Each unit has its own Vref, and the value depends on the motor of
-that unit.** The fleet uses two motors (refer to
+that unit.** The fleet can use different motors (refer to
 [Bill of materials](#bill-of-materials)). Set the current to 80% of the
 rated phase current of the motor. **The formula and the voltage are
 different from the DRV8825.** Do not use the old 0.6 V value again.
@@ -591,7 +590,6 @@ Irms = 325mV / (Rsense + 20mΩ) × 1/√2 × (Vref / 2.5V)
 
 | Motor | Blinds | Rated | Target (80%) | **Vref** |
 |---|---|---|---|---|
-| 2HS60-1504JA05-020-03 | larger | 1.5 A/phase | 1.2 A | **1.69 V** |
 | 17HS4401, coil of approximately 1.5 Ω | smaller | 1.7 A/phase | 1.36 A | **1.92 V** |
 | US-17HS4401S, coil of approximately 2.6 Ω | smaller | 1.5 A/phase (seller listing, not confirmed) | 1.2 A | **1.69 V** |
 
@@ -616,8 +614,8 @@ on the bench on 2026-08-02, and it caused a stall. Compare the rating of
 your motor with its own datasheet. Do not trust the table, because there
 are different versions of the 17HS4401.
 
-The 17HS4401 has a 42×42×**40 mm** body. The 2HS60 has a 60 mm body. The
-17HS4401 has less thermal mass. Thus it becomes warm more quickly, also
+The 17HS4401 has a 42×42×**40 mm** body. A short body has less thermal
+mass. Thus it becomes warm more quickly, also
 at its own correct current. Touch it to check the temperature during the
 thermal soak.
 
@@ -977,7 +975,7 @@ continued to operate. This was the important sign. Jog uses
 `JOG_CRUISE_US = 300`. Thus the only difference was the cruise speed.
 
 The real cause was Vref. The bench unit had a **17HS4401 that was still
-set to the 1.69 V of the 2HS60**. Thus its current was ~71% of its
+set to 1.69 V, the Vref of a different motor**. Thus its current was ~71% of its
 rating. With Vref corrected to 1.92 V, 200 µs and **150 µs both give a
 correct full travel in the two directions** (bench 2026-08-02, small
 blind). `CRUISE_US = 150` is the tuned value.
@@ -996,38 +994,11 @@ make sure that Vref agrees with the installed motor.**
 
 ### `CRUISE_US` is fleet-wide but the motors are not
 
-The torque of the two motors is very different (refer to
-[Bill of materials](#bill-of-materials)). `CRUISE_US` is one
-compile-time constant, but Vref is a trimpot on each board. The 17HS4401
-on the smaller blinds is the weaker motor. Thus **it sets the limit**. A
-value tuned on a 2HS60 unit would cause the small units to stall.
-
-The loads are also different. The weaker motor drives the lighter
-blinds. Thus the ratio of torque to load can be nearer than the motor
-specifications show.
-
-**Partial 2HS60 result (2026-08-03):** correct full travel at
-`CRUISE_US = 150`. But the motor was **not installed (no blind load) and
-at Vref 1.92 V**. This is ~1.36 A against its 1.5 A rating (~91%, not the
-80% target). The two conditions have the same effect: the test passed
-with more current than the specification and less load than real
-operation. At its correct **1.69 V, the motor has less torque at the
-time when the real load needs it**. Thus this does not yet show that one
-`CRUISE_US` is correct for the two motors. Test again with load, at
-1.69 V, before you decide.
-
-Until the two motors are measured **under load**, this is an open
-question. Do not use it as an assumption. Get a tuned value for each
-motor, then select one of these options:
-
-- Tune for the worst case and release one firmware. This is the simplest
-  option. The stronger units are slower. It is the correct default if
-  the two values are near.
-- Use a build flag for each version. This divides the OTA image
-  identity, which now assumes one image type `0x0003`. It adds real
-  complexity.
-- Use a runtime setting in NVS that z2m can set. This gives one firmware,
-  one OTA image and tuning for each unit. It is the most work.
+Different motors have different torque and speed limits (refer to
+[Bill of materials](#bill-of-materials)). Vref is a trimpot on each
+board. A speed tuned on a strong motor can cause a weaker motor to
+stall. The loads are also different. Thus tune the speed for the motor
+and the blind of each unit.
 
 **Resolved 2026-08-10:** the travel time is now a runtime setting for
 each unit. z2m writes it, and NVS stores it. Thus a compromise value for
@@ -1041,8 +1012,8 @@ cycle of one hour.
 
 **Before you decide that the speed is the cause, make sure that Vref
 agrees with the installed motor.** The bench stall above occurred with a
-17HS4401 that was still set to the 1.69 V of the 2HS60. Thus its current
-was only ~71% of its rating. First correct the current. Then tune the
+17HS4401 that was still set to 1.69 V, the Vref of a different motor.
+Thus its current was only ~71% of its rating. First correct the current. Then tune the
 speed.
 
 **The "next step" of the DRV8825 (rewire `M0` for 1/4 microstep to go
@@ -1061,20 +1032,20 @@ gives a faster (coarser) microstep. If you need more speed than
 
 The checklist in `DEVELOPER_GUIDE.md` covers the bench bring-up. This is
 the shorter list to **install a completed unit on a real blind**. The
-fleet uses two motors. Thus some items must agree with the motor of
-*this* unit, and the firmware cannot see any of them.
+fleet can use different motors. Thus some items must agree with the
+motor of *this* unit, and the firmware cannot see any of them.
 
 **Before installation:**
 
 1. **Set Vref for the motor of this unit**, not for the last motor that
-   you worked on: **1.69 V** for the 2HS60 and the US-17HS4401S (2.6 Ω), **1.92 V** for the 1.5 Ω 17HS4401
+   you worked on: **1.69 V** for the US-17HS4401S (2.6 Ω), **1.92 V** for the 1.5 Ω 17HS4401
    ([procedure](#setting-vref-current-limit)). Do this with the motor
-   disconnected. A trimpot that is still at the value of the other motor
+   disconnected. A trimpot that is still at the value of a different motor
    is the easiest way to cause a stall that looks like a speed problem.
 2. **Make sure that the motor cable is for this motor type.** You cannot
    interchange the cables, and the connectors do not show the
    difference. Refer to
-   [the warning above](#️-the-two-motors-cables-are-not-interchangeable).
+   [the warning above](#️-motor-cables-are-not-interchangeable-between-motor-types).
    If the cable has no label, put a label on it now.
 3. **Install the driver heatsink.** Make sure that the enclosure gives it
    airflow.
@@ -1218,18 +1189,19 @@ roughly. **On this project, three different causes give this same
 symptom.** Two of them already used bench time. Check them in this
 sequence, with the easiest and most probable cause first:
 
-1. **Incorrect motor cable.** The 2HS60 and the 17HS4401 use different
-   lead sequences. Thus a cable made for one motor gives incorrect coil
-   pairs on the other motor. The connectors fit together, and nothing
+1. **Incorrect motor cable.** Different motor types can use different
+   lead sequences. Thus a cable made for one motor type can give
+   incorrect coil pairs on a different type. The connectors fit together, and nothing
    physical shows the problem. Refer to
-   [the cable warning](#️-the-two-motors-cables-are-not-interchangeable).
+   [the cable warning](#️-motor-cables-are-not-interchangeable-between-motor-types).
    If you do not know where the cable came from, verify the pairs with a
    continuity check.
 2. **Vref does not agree with the installed motor.** Each motor has a
    different target. Refer to [Setting Vref](#setting-vref-current-limit).
    A motor with too little current stalls under load in the same way as
    a motor that runs too fast. This was the cause of the first rev 2
-   stall: a 17HS4401 that was still at the 1.69 V of the 2HS60.
+   stall: a 17HS4401 that was still at 1.69 V, the Vref of a different
+   motor.
 3. **The speed is really too high** (`CRUISE_US` is too low for the
    load). This is the least probable of the three causes. Examine it
    only after you remove the first two causes.

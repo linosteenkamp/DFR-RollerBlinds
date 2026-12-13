@@ -876,10 +876,10 @@ static void test_unit_change_saves_writes_irun_and_requires_home(void)
     TEST_ASSERT_EQUAL_HEX32(0x00061B10, f_last_write(TMC_REG_IHOLD_IRUN));
     TEST_ASSERT_EQUAL(RIG_DRV_READY, R.drv);
     TEST_ASSERT_TRUE(R.home_required);
-    assert_reply(true, "42HS60");
+    assert_reply(true, "unassigned");
     const frec_t *s = f_last_topic(RIG_TOPIC_STATUS);
     TEST_ASSERT_EQUAL_UINT8(2, s->rec.unit);
-    TEST_ASSERT_EQUAL_STRING("42HS60", s->rec.status.motor);
+    TEST_ASSERT_EQUAL_STRING("unassigned", s->rec.status.motor);
     TEST_ASSERT_TRUE(s->rec.status.home_required);
 }
 

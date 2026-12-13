@@ -95,8 +95,7 @@ it. "Check" means that you possibly have it: make sure before you order.
 |---|---|---|---|
 | Carrier board rev A, `bench1`, with its XIAO ESP32C6 and TMC2209 V1.3 | 1 | The rig board | Have |
 | Gearbox unit with a 17HS4401 | 1 | Unit 1 | Have |
-| Gearbox unit with a 42HS60-1504JA05-D20-03 | 1 | Unit 2 | Have |
-| Motor cable for each unit, with a label | 2 | J7 to the motor. The two cables are not interchangeable. | Have |
+| Motor cable for each unit, with a label | 1 | J7 to the motor. A cable is not interchangeable between motor types. | Have |
 | KW11-2 microswitch with a roller lever | 1 | Top limit switch, in the V-guide | Have |
 | 24 V PSU (LRS-50-24) | 1 | Power, to J1 | Have |
 | 1 kΩ resistor, 0603 | 1 | UART TX, across JP1 | Buy |
@@ -198,7 +197,11 @@ correct and tells you why.
 | Unit | Motor | `IRUN` | Current (RMS, Vref 1.92 V) |
 |---|---|---|---|
 | 1 | 17HS4401 | 31 | 1.36 A |
-| 2 | 42HS60 | 27 | 1.19 A |
+| 2 | `unassigned` | 27 | 1.19 A |
+
+Unit 2 has no motor now. Its `IRUN` is a low current that is safe for
+a NEMA 17 motor of 1.2 A or more. Set the motor and `IRUN` of unit 2 in
+the firmware when you install a new motor.
 
 The two units use `IHOLD` 16, `IHOLDDELAY` 6 (a gradual decrease of
 approximately 2 s) and `TPWMTHRS` 0. NVS keeps the unit (namespace
@@ -431,22 +434,15 @@ was 1.5 mm from the chip and the status showed `none`: the angle moved
 only 55 % of the real turn. The spool tube nose was made 0.75 mm longer
 (about 0.75 mm gap). Do the check again after the new tube is printed.
 
-**Bench result, 2026-12-08 (`bench1`, 42HS60 on unit 2).** With the
-Ø5.9 × 2.5 mm magnet and the printed bushing, `magnet` was `ok`. Four
-moves of 6000 microsteps changed the angle by 1023, 1017, 1026 and 1024
-counts. After one revolution the angle was 3 counts from the start.
-The backlash was approximately 53 microsteps (9 counts). With the
+**Bench result, 2026-12-08 (`bench1`).** With the Ø5.9 × 2.5 mm
+magnet and the printed bushing, `magnet` was `ok`. Four moves of 6000
+microsteps changed the angle by 1023, 1017, 1026 and 1024 counts. After
+one revolution the angle was 3 counts from the start. With the
 tolerance at 64, each reversal stopped with a false loss. At 128, the
-moves had no false loss:
-
-| Load | StealthChop | SpreadCycle |
-|---|---|---|
-| None | 100 µs | 60 µs (40 µs: lag more than 128, no lost step) |
-| Container with approximately 0.75 L | 90 µs (80 µs: real lost steps) | 50 µs (40 µs: lag more than 128, no lost step) |
+moves had no false loss.
 
 To find a real lost step after a loss, move back slowly to a known
-position and compare the angle. The test with the full 5 L is not
-done.
+position and compare the angle.
 
 ### The baseline step
 
@@ -514,8 +510,6 @@ The record `rig/<unit>/backlash` gives the result:
   the backlash can be larger than the value.
 
 A result with `load_on` or `saturated` does not become the baseline.
-On the bench of 2026-12-08, the backlash of the 42HS60 unit with no
-load was approximately 53 microsteps.
 
 The rig converts the pad depth with 106.8 mm of cord for each
 revolution (the cord on the 32 mm tube). More layers of cord on the
