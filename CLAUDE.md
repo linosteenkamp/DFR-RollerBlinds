@@ -151,8 +151,8 @@ constant. It is a runtime setting for each unit:
 
 - z2m writes it as a full-travel duration in seconds.
 - NVS stores it under the key `spd`.
-- `ramp_us_from_travel_time()` in `src/ramp.c` converts it to
-  `PROF_MOVE.cruise_us` from the calibrated span.
+- `src/ctl.c` uses `ramp_us_from_travel_time()` (`src/ramp.c`) to
+  convert it to `cfg.move.cruise_us` from the calibrated span.
 
 Before a value is set, the default is `RAMP_DEFAULT_CRUISE_US`
 (`include/ramp.h`).
@@ -168,7 +168,7 @@ behavior: §6 (calibration and recovery state machine) and §5 (Zigbee
 lockout). This is a summary to help you find the code:
 
 - **Calibration Mode**: to enter it, hold Fn for approximately 3 s at
-  standstill (`enter_or_exit_cal()` in `main.c`, with
+  standstill (`enter_or_exit_cal()` in `src/ctl.c`, with
   `position_cal_enter()`). From Calibrated or never calibrated, the
   device does a full calibration (two marks: Open, then Closed). From
   Position Unknown, it does a **Re-home** (the span stays, one mark).
@@ -179,7 +179,7 @@ lockout). This is a summary to help you find the code:
   `CAL_TIMEOUT_US`): the span and the position do not change. The
   exception is when you jogged the blind during the aborted session.
   Then the position goes to Position Unknown
-  (`cal_abort_position_policy()`). The device does not trust the old
+  (`cal_abort()` in `src/ctl.c`). The device does not trust the old
   state.
 - **Position Unknown** occurs when the device cannot trust the stored
   position. Two events cause it: a boot with `move_in_progress` still set
@@ -216,11 +216,9 @@ Identity (`include/ota_ids.h`): `OTA_MANUFACTURER_CODE = 0xFEFE`,
 `OTA_MODEL_ID = "DFR-RollerBlinds"`.
 
 `.github/workflows/release-ota.yml` builds and publishes an image when a
-`v*` tag is pushed. It checks out `linosteenkamp/esp-zb-common` (now
-public) for its `tools/`. It does not need a secret or a PAT. Before, it
-used a fine-grained `ZB_COMMON_PAT` while that repo was private. The PAT
-frequently gave a 403 error (expiry or scope). Thus the repo was made
-public, and the authentication steps were removed from the workflow.
+`v*` tag is pushed. It checks out `linosteenkamp/esp-zb-common` for its
+`tools/`. That repo is public, thus the workflow needs no secret and no
+PAT. (A PAT frequently gave a 403 error when that repo was private.)
 
 For the full pairing procedure, the calibration procedure, the bench
 checklist and the release procedure, refer to
