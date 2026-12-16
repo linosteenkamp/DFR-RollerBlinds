@@ -9,7 +9,9 @@ The source of truth is the Fusion design **Gearbox test rig** in the
 Fusion project `BlindsController2`. The STEP, the `.f3d` files and the
 renders were exported on 2026-12-13 from version 9 of that design. The
 STLs were exported on 2026-12-05 to 2026-12-07. Their volumes agree with
-the bodies of version 9.
+the bodies of version 9. On 2026-12-16, the spool tube got a recess for
+the screw head and the washer of the wrap-spring brake. Its STL and its
+`.f3d` come from version 10 of the design.
 
 ![The rig, with no board](renders/rig-top.png)
 ![The rig, from below](renders/rig-bottom.png)
@@ -40,7 +42,7 @@ design.
 |---|---|---|---|
 | Bracket 1 | `rig-bracket-1-gearbox.stl` | 122 × 85 × 70 | Holds the gearbox housing with 4 M4 bolts. It has fins for the full height. It carries a gearbox unit with a NEMA 17 motor of up to 60 mm (approximately 600 g). |
 | Bracket 2 | `rig-bracket-2-bearing-as5600.stl` | 72 × 52 × 57.5 | Holds the bushing for the journal of the spool tube, and the HW-993 (AS5600) in a pocket of 23.54 × 23.54 mm on the back. |
-| Spool tube | `rig-spool-tube.stl` | 44 × 44 × 85.2 | Fits on the shaft attachment of the gearbox. Winding diameter 32 mm between flanges of Ø44. A pocket in the nose holds the Ø5.9 × 2.5 mm diametric magnet. |
+| Spool tube | `rig-spool-tube.stl` | 44 × 44 × 85.2 | Fits on the shaft attachment of the gearbox. Winding diameter 32 mm between flanges of Ø44. A pocket in the nose holds the Ø5.9 × 2.5 mm diametric magnet. A recess of Ø20 × 5 mm in the floor of the hub socket holds the M5 screw head and the fender washer of the wrap-spring brake. The Ø3 cord hole is 3.5 mm farther from the hub, so that it does not open into the recess. |
 | Bushing, bore 20.10 | `rig-bushing-bore-20.10.stl` | Ø32 × 7 | Goes in bracket 2 in place of the 61804-2RS1 bearing, which had too much play. This is the bushing in use. |
 | Bushing, bore 20.25 | `rig-bushing-bore-20.25.stl` | Ø32 × 7 | A looser bushing. It is not in the Fusion design and not on a plate. |
 | Cord slot insert | `rig-cord-slot-insert.stl` | 81 × 90 × 11 | Goes in a Ø68 hole in the board. A flange with 3 countersunk screws and an 8 mm sleeve. The cord goes through its slot. |
